@@ -100,6 +100,19 @@ def distro_without_keywords():
         shutil.rmtree(tmp)
 
 
+def files_skip_directories():
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.upload_files('foo', Content('foo-1.0.tar.gz'))
+        os.makedirs(os.path.join(tmp, 'files', 'f', 'foo', 'foo-1.0'))
+        assert [os.path.basename(x) for x in p.get_files('foo')] == \
+            ['foo-1.0.tar.gz']
+        assert b'foo-1.0"' not in client.get('/simple/').data
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -122,6 +135,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(upload_strips_path))
     suite.addTest(unittest.FunctionTestCase(upload_sets_metadata))
     suite.addTest(unittest.FunctionTestCase(distro_without_keywords))
+    suite.addTest(unittest.FunctionTestCase(files_skip_directories))
     return suite
 
 

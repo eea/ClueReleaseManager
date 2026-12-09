@@ -375,7 +375,9 @@ class PyPi(object):
         res = []
         if os.path.exists(distrodir):
             for fname in os.listdir(distrodir):
-                res.append(os.path.join(distrodir, fname))
+                path = os.path.join(distrodir, fname)
+                if os.path.isfile(path):
+                    res.append(path)
         # sort so that latest versions come first
         res.sort(key=version_info, reverse=True)
         return res
