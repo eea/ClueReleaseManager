@@ -129,6 +129,28 @@ def custom_index():
         shutil.rmtree(tmp)
 
 
+def simple_distro_index():
+    """pip --index-url .../simple/: one page per distro, PEP 503 names"""
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.upload_files('eea.Foo_bar', Content('eea.Foo_bar-1.0.tar.gz'))
+        page = (b'<html><body><ul>\n<li><a href="../../d/eea.foo_bar/f/'
+                b'eea.Foo_bar-1.0.tar.gz">eea.Foo_bar-1.0.tar.gz</a></li>\n'
+                b'</ul></body></html>')
+        for path in ('/simple/eea.foo_bar/', '/simple/eea-foo-bar/'):
+            res = client.get(path)
+            assert (res.status_code, res.data) == (200, page), res.data
+        assert client.get('/simple/nope/').status_code == 404
+        res = client.get('/simple/eea-foo-bar')
+        assert res.status_code == 301
+        res = client.get('/eea.foo_bar/')
+        assert res.headers['Location'] == \
+            'http://localhost/simple/eea.foo_bar/'
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -153,6 +175,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(distro_without_keywords))
     suite.addTest(unittest.FunctionTestCase(files_skip_directories))
     suite.addTest(unittest.FunctionTestCase(custom_index))
+    suite.addTest(unittest.FunctionTestCase(simple_distro_index))
     return suite
 
 

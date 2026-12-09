@@ -231,23 +231,34 @@ class SimpleIndexApp(AbstractPyPiApp):
                                                       distro.name)
         yield u'</ul></body></html>'
 
-    @utils.respond
+    def find_distro(self, name):
+        """The distro named name, as pip asks for it: PEP 503 normalized
+        (eea-cache for eea.cache)."""
+        distro = self.pypi.get_distro(utils.make_distro_id(name))
+        if distro is not None:
+            return distro
+        normalized = re.sub(r'[-_.]+', '-', name).lower()
+        for distro in self.pypi.get_distros():
+            if re.sub(r'[-_.]+', '-', distro.distro_id) == normalized:
+                return distro
+        if self.backup_pypis and try_to_update(self.pypi, name,
+                                               self.backup_pypis):
+            return self.pypi.get_distro(utils.make_distro_id(name))
+        return None
+
     def respond_distro(self, req, distro_id):
-        yield u'<html><body><ul>\n'
+        distro = self.find_distro(distro_id)
+        if distro is None:
+            raise NoSuchDistroError(distro_id)
+        distro_id = distro.distro_id
 
-        distro_id = utils.make_distro_id(distro_id)
-
-        distro = self.pypi.get_distro(distro_id)
-        if distro is None and self.backup_pypis:
-            if not try_to_update(self.pypi, distro_id, self.backup_pypis):
-                raise NoSuchDistroError(distro_id)
-
+        res = [u'<html><body><ul>\n']
         for fname in self.pypi.get_files(distro_id):
             base = os.path.basename(fname)
             url = '../../d/'+distro_id+'/f/'+base
-            yield u'<li><a href="%s">%s</a></li>\n' % (url, base)
-
-        yield u'</ul></body></html>'
+            res.append(u'<li><a href="%s">%s</a></li>\n' % (url, base))
+        res.append(u'</ul></body></html>')
+        return Response(res, content_type='text/html; charset=UTF-8')
 
 
 def _get_remote_info(pypi, distro_id, pypi_url):
@@ -307,6 +318,7 @@ class PyPiInnerApp(AbstractPyPiApp):
     urlmap.add(routing.Rule('/logout', endpoint='logout'))
     urlmap.add(routing.Rule('/simple', redirect_to='simple/'))
     urlmap.add(routing.Rule('/simple/', endpoint='egg_index'))
+    urlmap.add(routing.Rule('/simple/<distro_id>/', endpoint='simple'))
     urlmap.add(routing.Rule('/favicon.ico', endpoint='special_static'))
     urlmap.add(routing.Rule('/<distro_id>/', endpoint='redirect_distro'))
     urlmap.add(routing.Rule('/d/<distro_id>/', endpoint='distro'))
