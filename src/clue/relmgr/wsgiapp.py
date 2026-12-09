@@ -341,13 +341,12 @@ class PyPiInnerApp(AbstractPyPiApp):
         url = req.url_root
         if not url.endswith('/'):
             url += '/'
-        if 'text/html' not in req.headers.get('Accept', '').split(','):
-            # try to catch setuptools
-            url += 'simple/'
-        else:
+        if req.accept_mimetypes.best in ('text/html', 'application/xhtml+xml'):
             url += 'd/'
+        else:
+            # installers: setuptools sends no Accept, pip prefers its own types
+            url += 'simple/'
         url += distro_id + '/'
-        print(url)
         raise routing.RequestRedirect(url)
 
     def respond_file(self, req, distro_id, filename):

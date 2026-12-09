@@ -151,6 +151,29 @@ def simple_distro_index():
         shutil.rmtree(tmp)
 
 
+def distro_redirect_by_accept():
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        browsers = ['text/html',
+                    'text/html,application/xhtml+xml,application/xml;q=0.9,'
+                    '*/*;q=0.8',
+                    'application/xhtml+xml, text/html',
+                    'text/html;q=0.9, text/plain;q=0.5']
+        installers = [None, '*/*', 'text/plain',
+                      'application/vnd.pypi.simple.v1+json, '
+                      'application/vnd.pypi.simple.v1+html; q=0.1, '
+                      'text/html; q=0.01']
+        for accept, where in ([(a, 'd') for a in browsers] +
+                              [(a, 'simple') for a in installers]):
+            headers = {'Accept': accept} if accept else {}
+            res = client.get('/foo/', headers=headers)
+            assert res.headers['Location'] == \
+                'http://localhost/%s/foo/' % where, (accept, res.headers)
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -176,6 +199,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(files_skip_directories))
     suite.addTest(unittest.FunctionTestCase(custom_index))
     suite.addTest(unittest.FunctionTestCase(simple_distro_index))
+    suite.addTest(unittest.FunctionTestCase(distro_redirect_by_accept))
     return suite
 
 
