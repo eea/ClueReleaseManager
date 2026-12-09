@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-base_version = '0.3.3'
+base_version = '1.0.0'
 
 readme = open('README.txt').read().strip()
 history = open('HISTORY.txt').read().strip()

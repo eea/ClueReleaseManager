@@ -3,6 +3,23 @@
 Changelog
 =========
 
+1.0.0 - unreleased
+------------------
+
+  * Python 3 (>= 3.13); Werkzeug 3.1, SQLAlchemy 2.1, Jinja2 3.1, docutils
+    0.15.2 (newer versions render descriptions differently); repoze.who
+    and the setuptools runtime dependency dropped. No database migration:
+    the schema is unchanged.
+
+  * Pages, downloads, file order, redirects (301) and data written are the
+    same as 0.3.3; only werkzeug's own redirect and 500 error pages look
+    different. See tests/golden/capture.sh.
+
+  * Uploaded files are stored under their base name, so a client-supplied
+    name like ../../x can no longer write outside the distro directory.
+
+  * New --processes option to fork N worker processes (default 1).
+
 0.3.3 - Sept 18, 2009
 ---------------------
 
