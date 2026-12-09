@@ -113,6 +113,22 @@ def files_skip_directories():
         shutil.rmtree(tmp)
 
 
+def custom_index():
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.update_metadata('foo')
+        p.upload_files('my_pkg', Content('my_pkg-0.1.tar.gz'))
+        p.index_manager.add_index_item('foo', 'ix', 'my_pkg', '0.1')
+        res = client.get('/d/foo/i/ix')
+        assert res.status_code == 200, res.status
+        assert res.data == (b'<html><body><ul><li><a href="../../my_pkg/f/'
+                            b'my_pkg-0.1.tar.gz">my_pkg-0.1.tar.gz</a></li>'
+                            b'</ul></body></html>'), res.data
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -136,6 +152,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(upload_sets_metadata))
     suite.addTest(unittest.FunctionTestCase(distro_without_keywords))
     suite.addTest(unittest.FunctionTestCase(files_skip_directories))
+    suite.addTest(unittest.FunctionTestCase(custom_index))
     return suite
 
 

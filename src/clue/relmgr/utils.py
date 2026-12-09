@@ -59,15 +59,6 @@ def pop_path(environ=None, req=None):
     return None
 
 
-def safe_name(name):
-    """pkg_resources.safe_name: what distro names were derived from.
-
-      >>> safe_name('foo_bar  baz')
-      'foo-bar-baz'
-    """
-    return re.sub('[^A-Za-z0-9.]+', '-', name)
-
-
 _legacy_component_re = re.compile(r'(\d+ | [a-z]+ | \.| -)', re.VERBOSE)
 _legacy_replacement = {'pre': 'c', 'preview': 'c', '-': 'final-',
                        'rc': 'c', 'dev': '@'}

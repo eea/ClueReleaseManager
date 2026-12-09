@@ -298,8 +298,10 @@ class PyPi(object):
         for reqstr in index:
             req = Requirement(reqstr)
             version = next(iter(req.specifier)).version
-            targetdistro = self.get_distro(
-                distro_name=utils.safe_name(req.name))
+            # index entries are written as "<distro name>==<version>"
+            targetdistro = self.get_distro(distro_name=req.name)
+            if targetdistro is None:
+                continue
             targetdir = os.path.join(self.basefiledir,
                                      targetdistro.distro_id[0],
                                      targetdistro.distro_id)

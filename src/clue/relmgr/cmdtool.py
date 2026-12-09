@@ -188,16 +188,24 @@ class Runner(object):
             pypi.index_manager.remove_index(distro_id, indexname)
             print('Removed existing index')
 
-        index_reqs = [x.strip() for x in froze.split('\n') if x.strip()]
-        for x in index_reqs:
+        index_reqs = []
+        for x in froze.split('\n'):
+            if not x.strip():
+                continue
             req = Requirement(x)
+            target = utils.make_distro_id(req.name)
+            if pypi.get_distro(target) is None:
+                # an index can only list files hosted here
+                print('Skipped %s: not a distro on this server' % x.strip())
+                continue
             pypi.index_manager.add_index_item(distro_id,
                                               indexname,
-                                              utils.safe_name(req.name),
+                                              target,
                                               next(iter(req.specifier)).version)
+            index_reqs.append(x)
 
         print('Created index "%s" for distro "%s" with the '
-              'following requirements' % (distro_id, indexname))
+              'following requirements' % (indexname, distro_id))
         for x in index_reqs:
             print('  ', x.strip())
 
