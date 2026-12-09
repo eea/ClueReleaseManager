@@ -230,6 +230,59 @@ def sessions_closed():
         shutil.rmtree(tmp)
 
 
+def backup_pypi():
+    """--backup-pypi: unknown distros are fetched from a PyPI JSON API"""
+    import http.server
+    import json
+    import threading
+    from werkzeug.test import Client
+    from clue.relmgr import wsgiapp
+
+    class FakePyPi(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            base = 'http://127.0.0.1:%d' % self.server.server_port
+            pages = {
+                '/pypi/Remote-Pkg/json': json.dumps({
+                    'info': {'name': 'Remote.Pkg', 'version': '1.0',
+                             'summary': 'remote', 'classifiers': ['A', 'B'],
+                             'requires_dist': None},
+                    'urls': [{'url': base + '/f/remote.pkg-1.0.tar.gz',
+                              'filename': 'remote.pkg-1.0.tar.gz'}]}),
+                '/f/remote.pkg-1.0.tar.gz': 'tarball'}
+            body = pages.get(self.path)
+            self.send_response(200 if body else 404)
+            self.end_headers()
+            self.wfile.write((body or '').encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), FakePyPi)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    tmp = tempfile.mkdtemp()
+    try:
+        app = wsgiapp.PyPiApp(
+            os.path.join(tmp, 'files'),
+            sqluri='sqlite:///' + os.path.join(tmp, 'db'),
+            backup_pypis=['http://127.0.0.1:%d/pypi/' % server.server_port])
+        client = Client(app)
+        assert client.get('/d/nope/').status_code == 404
+        res = client.get('/d/Remote-Pkg/')
+        assert res.headers['Location'] == 'http://localhost/d/remote.pkg/'
+        assert client.get('/d/remote.pkg/').status_code == 200
+        d = app.pypi.get_distro('remote.pkg')
+        assert (d.name, d.version, d.summary, d.classifiers) == \
+            ('Remote.Pkg', '1.0', 'remote', 'A\nB')
+        res = client.get('/simple/remote-pkg/')
+        assert b'remote.pkg-1.0.tar.gz' in res.data, res.data
+        path = os.path.join(tmp, 'files', 'r', 'remote.pkg',
+                            'remote.pkg-1.0.tar.gz')
+        assert open(path).read() == 'tarball'
+    finally:
+        server.shutdown()
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -258,6 +311,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(distro_redirect_by_accept))
     suite.addTest(unittest.FunctionTestCase(updateuser_roles))
     suite.addTest(unittest.FunctionTestCase(sessions_closed))
+    suite.addTest(unittest.FunctionTestCase(backup_pypi))
     return suite
 
 

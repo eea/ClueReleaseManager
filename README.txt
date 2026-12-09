@@ -129,7 +129,8 @@ Server Command-Line Options
                             index servers are configured they will be
                             queried if the user browsing this server has
                             the adddistro role and the this server will
-                            be updated with all metadata and files.
+                            be updated with all metadata and files. Give
+                            the JSON API base, e.g. https://pypi.org/pypi
 
 Credits
 =======

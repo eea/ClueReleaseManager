@@ -1,10 +1,12 @@
 import hashlib
 import html
+import json
 import mimetypes
 import os
 import re
 import time
-import xmlrpc.client
+import urllib.error
+import urllib.request
 from importlib import metadata, resources
 
 from werkzeug import exceptions as werkexc
@@ -241,9 +243,10 @@ class SimpleIndexApp(AbstractPyPiApp):
         for distro in self.pypi.get_distros():
             if re.sub(r'[-_.]+', '-', distro.distro_id) == normalized:
                 return distro
-        if self.backup_pypis and try_to_update(self.pypi, name,
-                                               self.backup_pypis):
-            return self.pypi.get_distro(utils.make_distro_id(name))
+        if self.backup_pypis:
+            fetched = try_to_update(self.pypi, name, self.backup_pypis)
+            if fetched:
+                return self.pypi.get_distro(fetched)
         return None
 
     def respond_distro(self, req, distro_id):
@@ -262,25 +265,21 @@ class SimpleIndexApp(AbstractPyPiApp):
 
 
 def _get_remote_info(pypi, distro_id, pypi_url):
-    server = xmlrpc.client.Server(pypi_url)
-    res = server.search({'name': distro_id})
-    match = None
-    for x in res:
-        if utils.make_distro_id(x['name']) == utils.make_distro_id(distro_id):
-            match = x
-            break
+    """Metadata and files of the latest release, from a PyPI-style JSON API
+    (pypi_url: https://pypi.org/pypi). PyPI has disabled the XML-RPC
+    search this used."""
+    url = '%s/%s/json' % (pypi_url.rstrip('/'), distro_id)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as f:
+            info = json.load(f)
+    except urllib.error.HTTPError as err:
+        if err.code == 404:
+            return None
+        raise
 
-    if not match:
-        return None
-
-    data = {}
-    name = match['name']
-    urls = []
-    for rel in server.package_releases(name):
-        data = server.release_data(name, rel)
-        urls += [(rel, x) for x in server.release_urls(name, rel)]
-
-    kwargs = dict(data)
+    kwargs = dict(info['info'])
+    name = kwargs['name']
+    urls = [(kwargs['version'], x) for x in info['urls']]
     if kwargs.get('classifiers'):
         kwargs['classifiers'] = \
             u'\n'.join(kwargs['classifiers'])
@@ -289,6 +288,8 @@ def _get_remote_info(pypi, distro_id, pypi_url):
 
 
 def try_to_update(pypi, distro_id, backup_pypis):
+    """Copy distro_id from the first backup index that has it; returns the
+    id it is stored under here, or None."""
     for pypi_url in backup_pypis:
         info = _get_remote_info(pypi, distro_id, pypi_url)
         if info:
@@ -300,9 +301,9 @@ def try_to_update(pypi, distro_id, backup_pypis):
                 content = utils.UrlContent(urldict['url'], urldict['filename'])
                 pypi.upload_files(name, content)
 
-            return True
+            return utils.make_distro_id(name)
 
-    return False
+    return None
 
 
 class PyPiInnerApp(AbstractPyPiApp):
@@ -407,11 +408,15 @@ class PyPiInnerApp(AbstractPyPiApp):
     def respond_distro(self, req, distro_id=None):
         distro = self.pypi.get_distro(distro_id)
         if distro is None:
+            fetched = None
             if self.backup_pypis:
-                if not try_to_update(self.pypi, distro_id, self.backup_pypis):
-                    raise NoSuchDistroError(distro_id)
-            else:
+                fetched = try_to_update(self.pypi, distro_id,
+                                        self.backup_pypis)
+            if not fetched:
                 raise NoSuchDistroError(distro_id)
+            if fetched != distro_id:
+                raise routing.RequestRedirect(
+                    '%sd/%s/' % (req.url_root, fetched))
 
         tmpl = self.templates.get_template('distro.html')
         url_root = req.url_root
