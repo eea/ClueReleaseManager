@@ -35,6 +35,12 @@ READER_ROLE = 'reader'
 MANAGER_ROLE = 'manager'
 ADD_DISTRO_ROLE = 'adddistro'
 
+# the distro columns a client may set; distro_id, name, owner and
+# last_updated are the server's
+METADATA_FIELDS = ('author_email', 'classifiers', 'description',
+                   'download_url', 'home_page', 'keywords', 'license',
+                   'metadata_version', 'platform', 'summary', 'version')
+
 
 def get_active_user():
     return 'eea'
@@ -216,6 +222,7 @@ class PyPi(object):
 
     def update_metadata(self, name, **kwargs):
         distro_id = utils.make_distro_id(name)
+        kwargs = {k: v for k, v in kwargs.items() if k in METADATA_FIELDS}
 
         ses = self.sessionmaker()
         q = ses.query(model.SQLDistro)
@@ -253,7 +260,9 @@ class PyPi(object):
 
     def upload_files(self, name, content, **kwargs):
         distro_id = utils.make_distro_id(name)
-        distro = self.get_distro(distro_id)
+        if kwargs or self.get_distro(distro_id) is None:
+            # twine sends the release's metadata with the file
+            self.update_metadata(name, **kwargs)
         if not self.has_role(distro_id, model.OWNER_ROLE, MANAGER_ROLE):
             raise SecurityError('"%s" is not the owner of "%s" distro' %
                                 (self.get_active_user(), distro_id))

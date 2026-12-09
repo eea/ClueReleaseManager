@@ -25,23 +25,55 @@ def teardown_sql(test):
     os.remove(test.globs['dbfile'])
 
 
+class Content(utils.AbstractContent):
+
+    def __init__(self, filename):
+        self.filename = filename
+        self._stream = None
+
+    def setup_stream(self):
+        return io.BytesIO(b'x')
+
+
 def upload_strips_path():
     from clue.relmgr import pypi
-
-    class Content(utils.AbstractContent):
-        filename = '../../../evil.egg'
-
-        def setup_stream(self):
-            return io.BytesIO(b'x')
 
     tmp = tempfile.mkdtemp()
     try:
         files = os.path.join(tmp, 'files')
         p = pypi.PyPi(files, 'sqlite:///' + os.path.join(tmp, 'db'))
         p.update_metadata('foo')
-        p.upload_files('foo', Content())
+        p.upload_files('foo', Content('../../../evil.egg'))
         assert os.listdir(os.path.join(files, 'f', 'foo')) == ['evil.egg']
         assert sorted(os.listdir(tmp)) == ['db', 'files']
+    finally:
+        shutil.rmtree(tmp)
+
+
+def upload_sets_metadata():
+    """twine: an upload creates the distro and updates its metadata; only
+    metadata columns are taken from the client."""
+    from clue.relmgr import pypi
+
+    tmp = tempfile.mkdtemp()
+    try:
+        p = pypi.PyPi(os.path.join(tmp, 'files'),
+                      'sqlite:///' + os.path.join(tmp, 'db'))
+        p.perform_action('file_upload', name='Foo', version='1.0',
+                         summary='one', content=Content('Foo-1.0.tar.gz'),
+                         owner='mallory', distro_id='bar', filetype='sdist')
+        d = p.get_distro('foo')
+        assert (d.name, d.version, d.summary, d.owner) == \
+            ('Foo', '1.0', 'one', 'eea'), vars(d)
+        assert p.get_distro('bar') is None
+        p.perform_action('file_upload', name='Foo', version='2.0',
+                         summary='two', content=Content('Foo-2.0.tar.gz'))
+        d = p.get_distro('foo')
+        assert (d.version, d.summary) == ('2.0', 'two')
+        assert len(p.get_files('foo')) == 2
+        # no metadata sent (curl, cluerelmgr-admin addfile): left alone
+        p.upload_files('Foo', Content('Foo-3.0.tar.gz'))
+        assert p.get_distro('foo').version == '2.0'
     finally:
         shutil.rmtree(tmp)
 
@@ -66,6 +98,7 @@ def test_suite():
                                        optionflags=flags))
 
     suite.addTest(unittest.FunctionTestCase(upload_strips_path))
+    suite.addTest(unittest.FunctionTestCase(upload_sets_metadata))
     return suite
 
 
