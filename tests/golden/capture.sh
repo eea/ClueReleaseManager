@@ -14,8 +14,9 @@
 # - log: version in the startup line, traceback frames (python 2 vs 3)
 # - an upload named ../../../evil.tar.gz lands in the distro's directory,
 #   not in the volume root (fixed path traversal)
-# - /d/<id>/i/<index>: 2.3 dropped the connection mid-response, 3.x answers
-#   wsgiref's 500 page (both broken; fixed in a later commit)
+# - the bug fixes listed in HISTORY.txt: /simple/<id>/ pages, the distro
+#   pages that failed, directories no longer listed, the new-package
+#   upload, the custom index page, updateuser's role row
 set -euo pipefail
 
 IMAGE=$1 DATA=$(realpath "$2") OUT=$3; shift 3
