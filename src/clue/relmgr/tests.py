@@ -39,6 +39,8 @@ def test_suite():
                                        optionflags=flags))
     suite.addTest(doctest.DocTestSuite('clue.relmgr.wsgiapp',
                                        optionflags=flags))
+    suite.addTest(doctest.DocTestSuite('clue.relmgr.utils',
+                                       optionflags=flags))
 
     return suite
 

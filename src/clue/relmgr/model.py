@@ -1,4 +1,3 @@
-from __future__ import with_statement
 import sqlalchemy as sa
 from sqlalchemy import orm
 
@@ -18,9 +17,9 @@ users_groups_table = sa.Table(
 
 
 def _u(s):
-    if isinstance(s, unicode):
+    if isinstance(s, str):
         return s
-    return unicode(s, 'utf-8')
+    return str(s, 'utf-8')
 
 
 class SQLUser(Base):
@@ -135,8 +134,8 @@ class SecurityManager(object):
     At first there would be no roles for the foobar user since the user
     hasn't been added to the db yet.
 
-      >>> sm.get_roles('foobar')
-      set([u'authenticated'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated']
 
     So now we add users.
 
@@ -148,8 +147,8 @@ class SecurityManager(object):
       >>> ses.add(SQLRoleMapping('manager', '', 'foobar', ''))
       >>> ses.commit()
 
-      >>> sm.get_roles('foobar')
-      set([u'manager', u'authenticated'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated', 'manager']
 
     Next we add some groups with roles.
 
@@ -162,8 +161,8 @@ class SecurityManager(object):
       >>> u.groups.append(g)
       >>> ses.commit()
 
-      >>> sm.get_roles('foobar')
-      set([u'manager', u'authenticated', u'reader2'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated', 'manager', 'reader2']
 
     So far it's just been querying global roles.  Distro-specific
     roles should work similarly.
@@ -174,19 +173,19 @@ class SecurityManager(object):
 
       >>> ses.add(SQLDistro('distro1', 'Distro 1'))
       >>> ses.commit()
-      >>> sm.get_roles('foobar', 'distro1')
-      set([u'authenticated'])
+      >>> sorted(sm.get_roles('foobar', 'distro1'))
+      ['authenticated']
 
       >>> ses.add(SQLRoleMapping('reader3', 'distro1', '', 'group2'))
       >>> ses.commit()
-      >>> sm.get_roles('foobar', 'distro1')
-      set([u'authenticated', u'reader3'])
+      >>> sorted(sm.get_roles('foobar', 'distro1'))
+      ['authenticated', 'reader3']
 
     And now for groups.
 
       >>> sm.update_users_groups('foobar', ['group1', 'group2'])
       >>> ses.query(SQLUser).filter_by(username='foobar').first().groups
-      [<SQLGroup u'group1'>, <SQLGroup u'group2'>]
+      [<SQLGroup 'group1'>, <SQLGroup 'group2'>]
     """
 
     logger = utils.logger
@@ -228,7 +227,7 @@ class SecurityManager(object):
         if distro_id is None:
             return
 
-        if isinstance(distro, basestring):
+        if isinstance(distro, str):
             q = ses.query(SQLDistro)
             distro = q.filter_by(distro_id=distro_id).first()
             if distro is None:
@@ -320,7 +319,7 @@ class SecurityManager(object):
         ses.execute(users_groups_table.delete().where(
             users_groups_table.c.username==username))
 
-        keys = groupdict.keys()
+        keys = list(groupdict.keys())
         for x in keys:
             if x not in groups:
                 del groupdict[x]
@@ -418,7 +417,7 @@ class IndexManager(object):
 
       >>> im.add_index_item('distro1', 'foobar', 'distro1', 'v1')
       >>> im.get_indexes('distro1')
-      {u'foobar': [u'Distro_1==v1']}
+      {'foobar': ['Distro_1==v1']}
 
     Deleting an index item works with ``del_index_item``.
 

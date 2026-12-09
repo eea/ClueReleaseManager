@@ -1,9 +1,8 @@
-from __future__ import with_statement
-
 import logging
 import os
+import re
+import urllib.request
 from werkzeug.wrappers import Response
-import urllib2
 
 logger = logging.getLogger('clue.relmgr')
 logger.setLevel(level=logging.INFO)
@@ -58,6 +57,52 @@ def pop_path(environ=None, req=None):
                 del req.url_root
         return path[0]
     return None
+
+
+def safe_name(name):
+    """pkg_resources.safe_name: what distro names were derived from.
+
+      >>> safe_name('foo_bar  baz')
+      'foo-bar-baz'
+    """
+    return re.sub('[^A-Za-z0-9.]+', '-', name)
+
+
+_legacy_component_re = re.compile(r'(\d+ | [a-z]+ | \.| -)', re.VERBOSE)
+_legacy_replacement = {'pre': 'c', 'preview': 'c', '-': 'final-',
+                       'rc': 'c', 'dev': '@'}
+
+
+def _legacy_parts(s):
+    for part in _legacy_component_re.split(s):
+        part = _legacy_replacement.get(part, part)
+        if not part or part == '.':
+            continue
+        if part[:1] in '0123456789':
+            yield part.zfill(8)
+        else:
+            yield '*' + part
+    yield '*final'
+
+
+def legacy_version_key(version):
+    """Sort key equal to old pkg_resources.parse_version(version).
+
+      >>> names = ['foo-1.10.zip', 'foo-1.9.tar.gz', 'foo-1.9rc1.zip',
+      ...          'foo-1.9.dev1.zip', 'foo-2.0-py2.7.egg']
+      >>> sorted(names, key=legacy_version_key)
+      ['foo-1.9.dev1.zip', 'foo-1.9rc1.zip', 'foo-1.9.tar.gz', 'foo-1.10.zip', 'foo-2.0-py2.7.egg']
+    """
+    parts = []
+    for part in _legacy_parts(version.lower()):
+        if part.startswith('*'):
+            if part < '*final':
+                while parts and parts[-1] == '*final-':
+                    parts.pop()
+            while parts and parts[-1] == '00000000':
+                parts.pop()
+        parts.append(part)
+    return (-1, tuple(parts))
 
 
 def update_obj(obj, **kwargs):
@@ -132,7 +177,7 @@ class UrlContent(AbstractContent):
         self._stream = None
 
     def setup_stream(self):
-        return urllib2.urlopen(self.url)
+        return urllib.request.urlopen(self.url)
 
 
 class Subset(object):
@@ -163,7 +208,7 @@ class Page(Subset):
 
     @property
     def total_pages(self):
-        return (self.full_item_count - 1) / self.max + 1
+        return (self.full_item_count - 1) // self.max + 1
 
     @property
     def first(self):

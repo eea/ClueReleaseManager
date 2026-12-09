@@ -1,13 +1,13 @@
-from __future__ import with_statement
 import os
+import re
 import datetime
 from clue.relmgr import model, utils
 import sqlalchemy as sa
 from sqlalchemy import orm
 from sqlalchemy.pool import NullPool
 import threading
-import pkg_resources
-from setuptools import package_index
+from packaging.requirements import Requirement
+from packaging.version import InvalidVersion, Version
 
 active_info = threading.local()
 
@@ -51,7 +51,39 @@ class SimplePyPi(object):
 
 
 def version_info(s):
-    return pkg_resources.parse_version(os.path.basename(s))
+    return utils.legacy_version_key(os.path.basename(s))
+
+
+def _safe_version(v):
+    try:
+        return str(Version(v))
+    except InvalidVersion:
+        return re.sub('[^A-Za-z0-9.]+', '-', v.replace(' ', '.'))
+
+
+def file_versions(fname):
+    """Versions setuptools.package_index.distros_for_filename read from a
+    file name.
+
+      >>> file_versions('foo.bar-1.0-py2.7.egg')
+      ['1.0']
+      >>> file_versions('foo-bar-1.0.tar.gz')
+      ['bar-1.0', '1.0', '']
+      >>> file_versions('foo-1.0-py2.7.tar.gz'), file_versions('foo.whl')
+      ([], [])
+    """
+    if fname.endswith('.egg.zip'):
+        fname = fname[:-4]
+    if fname.endswith('.egg') and '-' in fname:
+        return [_safe_version(fname[:-4].split('-')[1])]
+    for ext in ('.tar.gz', '.tar.bz2', '.tar', '.zip', '.tgz'):
+        if fname.endswith(ext):
+            parts = fname[:-len(ext)].split('-')
+            if any(re.match(r'py\d\.\d$', p) for p in parts[2:]):
+                return []
+            return [_safe_version('-'.join(parts[p:]))
+                    for p in range(1, len(parts) + 1)]
+    return []
 
 
 class PyPi(object):
@@ -167,7 +199,7 @@ class PyPi(object):
         action(self, **kwargs)
 
     def get_active_user(self):
-	return 'eea'
+        return 'eea'
         return get_active_user()
 
     def has_role(self, distro_id, *roles):
@@ -253,18 +285,19 @@ class PyPi(object):
         index = indexes[indexname]
         res = []
         for reqstr in index:
-            req = pkg_resources.Requirement.parse(reqstr)
-            targetdistro = self.get_distro(distro_name=req.project_name)
+            req = Requirement(reqstr)
+            version = next(iter(req.specifier)).version
+            targetdistro = self.get_distro(
+                distro_name=utils.safe_name(req.name))
             targetdir = os.path.join(self.basefiledir,
                                      targetdistro.distro_id[0],
                                      targetdistro.distro_id)
             if not os.path.exists(targetdir):
                 continue
             for fname in os.listdir(targetdir):
-                for d in package_index.distros_for_filename(
-                    os.path.join(targetdir, fname)):
-                    if d.version == req.specs[0][1]:
-                        res.append((targetdistro, d, fname))
+                for v in file_versions(fname):
+                    if v == version:
+                        res.append((targetdistro, v, fname))
         return res
 
     def search(self, s, order_by='distro_id'):
@@ -310,7 +343,7 @@ class PyPi(object):
             if not self.has_role(distro_id,
                                  READER_ROLE, MANAGER_ROLE, model.OWNER_ROLE):
                 raise SecurityError('Permission denied')
-        except ValueError, err:
+        except ValueError as err:
             return None
 
         ses = self.sessionmaker()
@@ -333,9 +366,7 @@ class PyPi(object):
             for fname in os.listdir(distrodir):
                 res.append(os.path.join(distrodir, fname))
         # sort so that latest versions come first
-        res.sort(lambda x, y: cmp(version_info(x),
-                                  version_info(y)),
-                 reverse=True)
+        res.sort(key=version_info, reverse=True)
         return res
 
     def get_file(self, distro_id, fname):

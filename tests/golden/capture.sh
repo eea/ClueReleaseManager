@@ -7,6 +7,14 @@
 # DATA_DIR holds a copy of production: cluerelmgr.db and files/. It is never
 # modified; every run works on throwaway copies.
 #   diff -r OUT_old OUT_new
+#
+# Accepted differences between 2.3 (werkzeug 0.4, py2) and 3.x, all in pages
+# werkzeug generates itself:
+# - body of 301 redirects (status and Location are unchanged)
+# - 500 error page: werkzeug's HTML page instead of wsgiref's text/plain one
+# - /d/<id>/i/<index> erroring before its first chunk: 500 instead of a
+#   dropped connection
+# - /static/*.css: content-type gains '; charset=utf-8'
 set -euo pipefail
 
 IMAGE=$1 DATA=$(realpath "$2") OUT=$3; shift 3

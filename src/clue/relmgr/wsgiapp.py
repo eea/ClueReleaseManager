@@ -1,5 +1,6 @@
 import os
-import xmlrpclib
+import xmlrpc.client
+from importlib import metadata
 
 from werkzeug import exceptions as werkexc
 from werkzeug import routing, wrappers
@@ -10,9 +11,7 @@ from docutils import core as docutilscore
 
 from clue.relmgr import utils, pypi
 
-import pkg_resources
-
-__version__ = pkg_resources.get_distribution('ClueReleaseManager').version
+__version__ = metadata.version('ClueReleaseManager')
 
 
 # werkzeug >= 2 answers redirects with 308; clients have always seen 301
@@ -119,7 +118,7 @@ class AbstractPyPiApp(object):
                 res = attr(Request(environ), **kwargs)
                 return res(environ, start_response)
 
-        except werkexc.NotFound, exc:
+        except werkexc.NotFound as exc:
             tmpl = self.templates.get_template('404.html')
             req = Request(environ)
             res = Response(tmpl.render(exc=exc,
@@ -128,7 +127,7 @@ class AbstractPyPiApp(object):
                                     content_type='text/html; charset=UTF-8',
                                     status=404)
             return res(environ, start_response)
-        except werkexc.HTTPException, exc:
+        except werkexc.HTTPException as exc:
             return exc(environ, start_response)
 
         res = Response(Request(environ).path, status=404)
@@ -150,7 +149,7 @@ class SimpleIndexApp(AbstractPyPiApp):
       >>> from clue.relmgr.pypi import SimplePyPi
       >>> s = SimpleIndexApp(SimplePyPi())
       >>> [x for x in s.respond_index(None).response]
-      [u'<html><body><ul>', u'</ul></body></html>']
+      ['<html><body><ul>', '</ul></body></html>']
     """
 
     urlmap = routing.Map(merge_slashes=False)
@@ -190,7 +189,7 @@ class SimpleIndexApp(AbstractPyPiApp):
 
 
 def _get_remote_info(pypi, distro_id, pypi_url):
-    server = xmlrpclib.Server(pypi_url)
+    server = xmlrpc.client.Server(pypi_url)
     res = server.search({'name': distro_id})
     match = None
     for x in res:
@@ -272,7 +271,7 @@ class PyPiInnerApp(AbstractPyPiApp):
         else:
             url += 'd/'
         url += distro_id + '/'
-        print url
+        print(url)
         raise routing.RequestRedirect(url)
 
     def respond_file(self, req, distro_id, filename):
@@ -398,10 +397,10 @@ class PyPiInnerApp(AbstractPyPiApp):
             self.pypi.perform_action(action, **params)
             res = Response(content_type='text/plain; charset=UTF-8')
             res.set_data('OK')
-        except pypi.SecurityError, err:
+        except pypi.SecurityError as err:
             res = Response('Forbidden', 403)
             res.set_data(str(err))
-        except pypi.PyPiError, err:
+        except pypi.PyPiError as err:
             res = Response('Forbidden', 403)
             res.set_data(str(err))
 

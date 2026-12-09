@@ -2,8 +2,8 @@ import logging
 import optparse
 import os
 import sys
+from importlib import metadata
 
-import pkg_resources
 from werkzeug import _internal
 from werkzeug.debug import DebuggedApplication
 from werkzeug.serving import run_simple
@@ -83,9 +83,8 @@ class Runner(object):
         _internal._logger = utils.werklogger
 
         if os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
-            distro = pkg_resources.get_distribution('ClueReleaseManager')
             utils.logger.info('Starting up ClueReleaseManager v%s'
-                              % distro.version)
+                              % metadata.version('ClueReleaseManager'))
             pypiapp.pypi.setup_model()
             utils.logger.info('Database initialized')
 
