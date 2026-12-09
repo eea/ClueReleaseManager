@@ -174,6 +174,24 @@ def distro_redirect_by_accept():
         shutil.rmtree(tmp)
 
 
+def updateuser_roles():
+    """cmdtool updateuser: the user's roles go to the user, not to a group
+    of the same name"""
+    from clue.relmgr import model
+
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.security_manager.update_user('u', 'pw', 'u@x', ['manager'])
+        p.security_manager.update_user('u', 'pw', 'u@x', ['manager'])
+        ses = p.sessionmaker()
+        rows = [(r.distro_id, r.username, r.groupname, r.role)
+                for r in ses.query(model.SQLRoleMapping)]
+        assert rows == [('', 'u', '', 'manager')], rows
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -200,6 +218,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(custom_index))
     suite.addTest(unittest.FunctionTestCase(simple_distro_index))
     suite.addTest(unittest.FunctionTestCase(distro_redirect_by_accept))
+    suite.addTest(unittest.FunctionTestCase(updateuser_roles))
     return suite
 
 

@@ -253,7 +253,7 @@ class SecurityManager(object):
         u.password = password
         u.email = email
 
-        self._update_roles(ses, groupname=name, roles=roles)
+        self._update_roles(ses, username=name, roles=roles)
 
         ses.commit()
         self.logger.info('User "%s" updated' % name)
@@ -329,7 +329,6 @@ class SecurityManager(object):
                 newgroup = ses.query(SQLGroup).filter_by(groupname=g).first()
                 if newgroup is None:
                     newgroup = SQLGroup()
-                    newgroup.username = username
                     newgroup.groupname = g
                     self.logger.info('Created new group: ' + g)
                     ses.add(newgroup)
@@ -371,7 +370,7 @@ class SecurityManager(object):
                 continue
             remaining.append(mapping.role)
 
-        if set(remaining) != roles:
+        if set(remaining) != set(roles):
             for role in roles:
                 if role in remaining:
                     continue
