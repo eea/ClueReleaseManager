@@ -8,15 +8,14 @@
 # modified; every run works on throwaway copies.
 #   diff -r OUT_old OUT_new
 #
-# Accepted differences between 2.3 (werkzeug 0.4, py2) and 3.x, all in pages
-# werkzeug generates itself:
-# - body of 301 redirects (status and Location are unchanged)
-# - 500 error page: werkzeug's HTML page instead of wsgiref's text/plain one
-# - /d/<id>/i/<index> erroring before its first chunk: 500 instead of a
-#   dropped connection
-# - /static/*.css: content-type gains '; charset=utf-8'
-# Intended change in 3.0: an upload named ../../../evil.tar.gz lands in the
-# distro's directory, not in the volume root.
+# Compared: status line, every response header except Date/Server (Expires
+# masked), body, DB dump, files, server log. Expected differences between
+# 2.3 and 3.x:
+# - log: version in the startup line, traceback frames (python 2 vs 3)
+# - an upload named ../../../evil.tar.gz lands in the distro's directory,
+#   not in the volume root (fixed path traversal)
+# - /d/<id>/i/<index>: 2.3 dropped the connection mid-response, 3.x answers
+#   wsgiref's 500 page (both broken; fixed in a later commit)
 set -euo pipefail
 
 IMAGE=$1 DATA=$(realpath "$2") OUT=$3; shift 3
@@ -38,17 +37,22 @@ start() {  # start IMAGE on a fresh copy of DATA in $WORK/$1
   for _ in $(seq 60); do curl -sf -o /dev/null $BASE/favicon.ico && return; sleep 1; done
   docker logs "$CID"; exit 1
 }
-stop() { docker rm -f "$CID" >/dev/null; CID=; }
+stop() {  # save the server log (client IP masked), then remove the container
+  docker logs "$CID" 2>&1 | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ --/IP --/' > "$OUT/log-$1.txt"
+  docker rm -f "$CID" >/dev/null; CID=
+}
 
-get() {  # get PATH [curl args...] -> status, Location, Content-Type, body
+get() {  # get PATH [curl args...] -> status, headers, body
   local path=$1; shift
   echo "=== GET $path $*"
   : > "$WORK/hdr"; : > "$WORK/body"
   curl -s -o "$WORK/body" -D "$WORK/hdr" "$@" "$BASE$path" || echo "curl failed: $?"
-  # backend sits behind apache: its HTTP/1.0 vs 1.1 is not visible to clients
-  head -1 "$WORK/hdr" | tr -d '\r' | sed -E 's|^HTTP/1\.[01] ||'
-  { grep -i -E '^(location|content-type):' "$WORK/hdr" || true; } | tr -d '\r' | tr 'A-Z' 'a-z' | sort
-  if [[ $path == */f/* ]]; then sha256sum < "$WORK/body"; else cat "$WORK/body"; echo; fi
+  head -1 "$WORK/hdr" | tr -d '\r'
+  # all headers; Date/Expires values change per run, Server names the python
+  tail -n +2 "$WORK/hdr" | tr -d '\r' | grep -v '^$' | grep -v -i -E '^(date|server):' |
+    sed -E 's/^(Expires): .*/\1: <T>/I' | sort || true
+  if [[ " $* " == *" -I "* ]]; then :   # HEAD: curl -o gets the headers again
+  elif [[ $path == */f/* ]]; then sha256sum < "$WORK/body"; else cat "$WORK/body"; echo; fi
 }
 
 dump() {  # DB schema+rows (timestamps masked) and files tree
@@ -63,6 +67,11 @@ mapfile -t IDS < <(sqlite3 "$DB" 'select distro_id from distros order by distro_
 {
   for p in / '/?page_num=2' /simple /simple/ '/search?s=eea' '/search?s=<script>x</script>' \
            /nope/ /d/nope/ /favicon.ico /static/cluerelmgr.css /login /logout; do get "$p"; done
+  for p in / /simple/ /d/bise.content/ /static/cluerelmgr.css /nope/; do get "$p" -I; done
+  for m in PUT DELETE OPTIONS PATCH; do get / -X $m; done
+  etag=$(curl -s $BASE/static/cluerelmgr.css | md5sum | cut -c1-32)
+  get /static/cluerelmgr.css -H "If-None-Match: \"$etag\""
+  get /static/cluerelmgr.css -H "If-None-Match: $etag"
   for id in "${IDS[@]}"; do
     get "/simple/$id/"; get "/d/$id/"; get "/$id/"; get "/$id/" -H 'Accept: text/html'
   done
@@ -73,7 +82,7 @@ mapfile -t IDS < <(sqlite3 "$DB" 'select distro_id from distros order by distro_
   sqlite3 "$DB" 'select distinct distro_id, indexname from index_items' |
     while IFS='|' read -r id ix; do get "/d/$id/i/$ix"; done
 } > "$OUT/reads.txt"
-stop
+stop r
 
 # ---- writes, on another copy ----
 start w "$@"
@@ -102,5 +111,5 @@ post() { echo "=== POST $*"; (cd "$WORK" && curl -s -w ' [%{http_code}]\n' "$@" 
 } | sed "s/$(date +%Y-%m-%d)/<TODAY>/g" |
   # these log a python set: order varies per process on py3 (rows are in the dump)
   grep -v -E '^INFO:clue.relmgr:(original|new): ' > "$OUT/writes.txt"
-stop
+stop w
 dump w > "$OUT/after-writes.txt"

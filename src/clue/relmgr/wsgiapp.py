@@ -1,10 +1,14 @@
+import hashlib
+import html
+import mimetypes
 import os
+import re
+import time
 import xmlrpc.client
-from importlib import metadata
+from importlib import metadata, resources
 
 from werkzeug import exceptions as werkexc
 from werkzeug import routing, wrappers
-from werkzeug.middleware.shared_data import SharedDataMiddleware
 from werkzeug.utils import cached_property
 import jinja2
 from docutils import core as docutilscore
@@ -14,6 +18,9 @@ from clue.relmgr import utils, pypi
 __version__ = metadata.version('ClueReleaseManager')
 
 
+# Responses werkzeug builds itself are kept byte-identical to werkzeug 0.4,
+# the version 2.3 ran.
+
 # werkzeug >= 2 answers redirects with 308; clients have always seen 301
 routing.RequestRedirect.code = 301
 # the 404 page renders this unescaped; keep werkzeug 0.4's wording
@@ -21,6 +28,61 @@ werkexc.NotFound.description = (
     '<p>The requested URL was not found on the server.</p>'
     '<p>If you entered the URL manually please check your spelling '
     'and try again.</p>')
+werkexc.BadRequest.description = (
+    '<p>The browser (or proxy) sent a request that this server could '
+    'not understand.</p>')
+# werkzeug 0.4 sent no Content-Length; wsgiref adds one where it can
+wrappers.Response.automatically_set_content_length = False
+
+
+def _exc_body(self, environ=None, scope=None):
+    return ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n'
+            '<title>%(code)s %(name)s</title>\n'
+            '<h1>%(name)s</h1>\n'
+            '%(description)s\n') % {
+        'code': self.code,
+        'name': html.escape(self.name, quote=False),
+        'description': self.get_description(environ)}
+
+
+def _exc_headers(self, environ=None, scope=None):
+    return [('Content-Type', 'text/html')]
+
+
+def _405_headers(self, environ=None, scope=None):
+    headers = _exc_headers(self)
+    if self.valid_methods:
+        # only '/' restricts methods: its rules are POST, then GET
+        methods = sorted(self.valid_methods, reverse=True)
+        headers.append(('Allow', ', '.join(methods)))
+    return headers
+
+
+def _redirect_response(self, environ=None, scope=None):
+    location = html.escape(self.new_url, quote=False)
+    res = wrappers.Response(
+        '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2 Final//EN">\n'
+        '<title>Redirecting...</title>\n'
+        '<h1>Redirecting...</h1>\n'
+        '<p>You should be redirected automatically to target URL: '
+        '<a href="%s">%s</a>.  If not click the link.' % (location, location),
+        301, mimetype='text/html')
+    res.headers['Location'] = self.new_url
+    return res
+
+
+werkexc.HTTPException.get_body = _exc_body
+werkexc.HTTPException.get_headers = _exc_headers
+werkexc.MethodNotAllowed.get_headers = _405_headers
+werkexc.HTTPException.get_description = \
+    lambda self, environ=None, scope=None: self.description
+werkexc.MethodNotAllowed.get_description = \
+    lambda self, environ=None, scope=None: (
+        '<p>The method %s is not allowed for the requested URL.</p>'
+        % html.escape((environ or {}).get('REQUEST_METHOD', 'GET'),
+                      quote=False))
+routing.RequestRedirect.get_response = _redirect_response
+
 
 
 class Request(wrappers.Request):
@@ -238,7 +300,9 @@ class PyPiInnerApp(AbstractPyPiApp):
 
     urlmap = routing.Map(merge_slashes=False)
     urlmap.add(routing.Rule('/', methods=['POST'], endpoint='pypi_action'))
-    urlmap.add(routing.Rule('/', methods=['GET'], endpoint='index'))
+    _index = routing.Rule('/', methods=['GET'], endpoint='index')
+    _index.methods.discard('HEAD')  # werkzeug 0.4 GET rules didn't take HEAD
+    urlmap.add(_index)
     urlmap.add(routing.Rule('/login', endpoint='login'))
     urlmap.add(routing.Rule('/logout', endpoint='logout'))
     urlmap.add(routing.Rule('/simple', redirect_to='simple/'))
@@ -457,6 +521,71 @@ class VirtualHostMiddleware(object):
         return self.app(environ, start_response)
 
 
+class StaticMiddleware(object):
+    """werkzeug 0.4's SharedDataMiddleware, for the package's static/ dir.
+
+      >>> app = StaticMiddleware(lambda e, s: ['app'])
+      >>> def start(status, headers):
+      ...     print(status, sorted(k for k, v in headers))
+      >>> r = app({'PATH_INFO': '/static/../cluerelmgr.css'}, start)
+      200 OK ['Cache-Control', 'Content-Length', 'Content-Type', 'ETag', 'Expires']
+      >>> etag = hashlib.md5(r[0]).hexdigest()
+      >>> app({'PATH_INFO': '/static/cluerelmgr.css',
+      ...      'HTTP_IF_NONE_MATCH': '"%s"' % etag}, start)
+      304 Not Modified ['Cache-Control', 'ETag']
+      []
+      >>> app({'PATH_INFO': '/static/nope.css'}, start)
+      ['app']
+    """
+
+    etag_re = re.compile(r'([Ww]/)?(?:"(.*?)"|(.*?))(?:\s*,\s*|$)')
+    entity_headers = ('expires', 'content-type', 'content-length')
+
+    def __init__(self, app, prefix='/static/'):
+        self.app = app
+        self.prefix = prefix
+        self.root = resources.files('clue.relmgr') / 'static'
+
+    def etag_matches(self, header, etag):
+        pos = 0
+        while header and pos < len(header):
+            match = self.etag_re.match(header, pos)
+            if match is None:
+                break
+            weak, quoted, raw = match.groups()
+            if raw == '*':
+                return True
+            if not weak and (quoted or raw) == etag:
+                return True
+            pos = match.end()
+        return False
+
+    def __call__(self, environ, start_response):
+        parts = environ.get('PATH_INFO', '').strip('/').split('/')
+        path = '/'.join([''] + [x for x in parts if x and x != '..'])
+        target = None
+        if path.startswith(self.prefix):
+            target = self.root.joinpath(*path[len(self.prefix):].split('/'))
+        if target is None or not target.is_file():
+            return self.app(environ, start_response)
+
+        mime_type = mimetypes.guess_type(target.name)[0] or 'text/plain'
+        expiry = time.asctime(time.gmtime(time.time() + 3600))
+        data = target.read_bytes()
+        etag = hashlib.md5(data).hexdigest()
+        headers = [('Cache-Control', 'public'),
+                   ('Expires', expiry), ('ETag', etag)]
+        if self.etag_matches(environ.get('HTTP_IF_NONE_MATCH'), etag):
+            headers = [(k, v) for k, v in headers
+                       if k.lower() not in self.entity_headers]
+            start_response('304 Not Modified', headers)
+            return []
+        headers += [('Content-Type', mime_type),
+                    ('Content-Length', str(len(data)))]
+        start_response('200 OK', headers)
+        return [data]
+
+
 class PyPiApp(object):
     """The main pypi app that is wrapped properly according to
     configuration.  Also ensures the current user info is
@@ -534,8 +663,7 @@ class PyPiApp(object):
 
         # we want as minimal checks as possible for static data
         # -- no security, no vh, etc
-        app = SharedDataMiddleware(
-            app, {'/static': ('clue.relmgr', 'static')})
+        app = StaticMiddleware(app)
         innerapp.top = app
 
         return app

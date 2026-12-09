@@ -1,14 +1,41 @@
 import logging
 import optparse
 import os
+import socketserver
 import sys
 from importlib import metadata
+from wsgiref import simple_server
 
-from werkzeug import _internal, serving
+from werkzeug._reloader import run_with_reloader
 from werkzeug.debug import DebuggedApplication
-from werkzeug.serving import run_simple
 
 from clue.relmgr import utils, wsgiapp
+
+
+class RequestHandler(simple_server.WSGIRequestHandler):
+    """werkzeug 0.4's request handler: same request log lines."""
+
+    def log_request(self, code='-', size='-'):
+        utils.werklogger.info('%s -- [%s] %s %s', self.client_address[0],
+                              self.requestline, code, size)
+
+    def log_error(self, format, *args):
+        utils.werklogger.error('Error: %s', format % args)
+
+
+def serve(host, port, app, processes=1):
+    """werkzeug 0.4's run_simple, on the stdlib wsgiref server it used."""
+    if processes > 1:
+        class server(socketserver.ForkingMixIn, simple_server.WSGIServer):
+            max_children = processes - 1
+    else:
+        server = simple_server.WSGIServer
+    srv = server((host, port), RequestHandler)
+    srv.set_app(app)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
 
 
 class Runner(object):
@@ -84,21 +111,24 @@ class Runner(object):
         if options.debug:
             app = DebuggedApplication(app, evalex=True)
 
-        _internal._logger = utils.werklogger
-        # plain request log lines: werkzeug 3 adds ANSI colours, 0.4 did not
-        serving._log_add_style = False
-
         if os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
             utils.logger.info('Starting up ClueReleaseManager v%s'
                               % metadata.version('ClueReleaseManager'))
             pypiapp.pypi.setup_model()
             utils.logger.info('Database initialized')
 
-        run_simple(options.host,
-                   int(options.port),
-                   app,
-                   use_reloader=options.debug,
-                   processes=options.processes)
+        if os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
+            utils.werklogger.info(' * Running on http://%s:%d/',
+                                  options.host or '127.0.0.1',
+                                  int(options.port))
+
+        def inner():
+            serve(options.host, int(options.port), app, options.processes)
+
+        if options.debug:
+            run_with_reloader(inner)
+        else:
+            inner()
 
 main = Runner().main
 
