@@ -206,6 +206,7 @@ class SecurityManager(object):
             self._populate_roles(ses, roles, u'anonymous',
                                  distro_id, also_global)
 
+        ses.close()
         return roles
 
     def _populate_roles(self, ses, roles, username, distro_id, also_global):
@@ -256,6 +257,7 @@ class SecurityManager(object):
         self._update_roles(ses, username=name, roles=roles)
 
         ses.commit()
+        ses.close()
         self.logger.info('User "%s" updated' % name)
 
     def update_group(self, name, roles=[]):
@@ -269,6 +271,7 @@ class SecurityManager(object):
         self._update_roles(ses, groupname=name, roles=roles)
 
         ses.commit()
+        ses.close()
         self.logger.info('Group "%s" updated' % name)
 
     def update_roles(self, distro_id='', username='',
@@ -276,6 +279,7 @@ class SecurityManager(object):
         ses = self.sessionmaker()
         self._update_roles(ses, distro_id, username, groupname, roles)
         ses.commit()
+        ses.close()
 
         if groupname:
             self.logger.info('Roles for group "%s" updated' % groupname)
@@ -291,6 +295,7 @@ class SecurityManager(object):
         for row in ses.execute(s):
             g = groupquery(groupname=row[0]).one()
             groups.add(g.groupname)
+        ses.close()
         return groups
 
     def update_users_groups(self, username, groups):
@@ -312,6 +317,7 @@ class SecurityManager(object):
         if g1 == g2:
             self.logger.info('Groups for user "%s" unchanged since no '
                              'changes needed' % username)
+            ses.close()
             return
 
         self.logger.info('original: ' + ', '.join(g1))
@@ -340,6 +346,7 @@ class SecurityManager(object):
                 username=username, groupname=gname)
             ses.execute(s)
         ses.commit()
+        ses.close()
 
         self.logger.info('Groups for user "%s" updated' % username)
 
@@ -443,13 +450,16 @@ class IndexManager(object):
                                  % x.target_distro_id)
             index.append(d.name+'=='+x.target_version)
 
+        ses.close()
         return indexes
 
     def has_index(self, distro_id, index):
         ses = self.sessionmaker()
         indexq = ses.query(SQLIndexItem)
         q = indexq.filter_by(distro_id=distro_id, indexname=index)
-        return q.first() is not None
+        found = q.first() is not None
+        ses.close()
+        return found
 
     def remove_index(self, distro_id, index):
         ses = self.sessionmaker()
@@ -462,6 +472,7 @@ class IndexManager(object):
             ses.delete(x)
 
         ses.commit()
+        ses.close()
 
     def add_index_item(self, distro_id, indexname,
                        target_distro_id, target_version):
@@ -473,6 +484,7 @@ class IndexManager(object):
         entry.target_version = target_version
         ses.add(entry)
         ses.commit()
+        ses.close()
 
     def del_index_item(self, distro_id, indexname,
                        target_distro_id):
@@ -482,3 +494,4 @@ class IndexManager(object):
                                 target_distro_id=target_distro_id):
             ses.delete(item)
         ses.commit()
+        ses.close()

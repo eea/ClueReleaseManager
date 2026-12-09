@@ -114,6 +114,8 @@ class PyPi(object):
       ...         self.objs[o.username] = o
       ...     def commit(self):
       ...         pass
+      ...     def close(self):
+      ...         pass
       ...     def first(self):
       ...         return None
       ...     def execute(self, *args, **kwargs):
@@ -248,6 +250,7 @@ class PyPi(object):
         distro.name = name
         distro.last_updated = datetime.datetime.now()
         ses.commit()
+        ses.close()
 
     def update_updated(self, distro_id, last_updated=None):
         ses = self.sessionmaker()
@@ -257,6 +260,7 @@ class PyPi(object):
             last_updated = datetime.datetime.now()
         distro.last_updated = last_updated
         ses.commit()
+        ses.close()
 
     def upload_files(self, name, content, **kwargs):
         distro_id = utils.make_distro_id(name)
@@ -331,6 +335,7 @@ class PyPi(object):
                    if self.has_role(x.distro_id,
                                     READER_ROLE, MANAGER_ROLE,
                                     model.OWNER_ROLE)]
+        ses.close()
         return distros
 
     def get_distros(self, order_by=None):
@@ -346,6 +351,7 @@ class PyPi(object):
                    if self.has_role(x.distro_id,
                                     READER_ROLE, MANAGER_ROLE,
                                     model.OWNER_ROLE)]
+        ses.close()
         return distros
 
     def get_distro(self, distro_id=None, distro_name=None):
@@ -363,7 +369,9 @@ class PyPi(object):
         q = ses.query(model.SQLDistro)
         if distro_name:
             distro_id = utils.make_distro_id(distro_name)
-        return q.filter_by(distro_id=distro_id).first()
+        distro = q.filter_by(distro_id=distro_id).first()
+        ses.close()
+        return distro
 
     def get_files(self, distro_id):
         if not self.has_role(distro_id,

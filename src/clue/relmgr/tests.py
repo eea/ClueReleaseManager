@@ -192,6 +192,44 @@ def updateuser_roles():
         shutil.rmtree(tmp)
 
 
+def sessions_closed():
+    """every DB connection is given back when the call returns, without
+    waiting for the garbage collector"""
+    import gc
+    from sqlalchemy import event
+
+    tmp = tempfile.mkdtemp()
+    gc.disable()
+    try:
+        p, client = make_app(tmp)
+        checked_out = set()
+        event.listen(p.engine, 'checkout',
+                     lambda conn, rec, proxy: checked_out.add(id(rec)))
+        event.listen(p.engine, 'checkin',
+                     lambda conn, rec: checked_out.discard(id(rec)))
+        p.perform_action('submit', name='foo', version='1.0')
+        p.upload_files('foo', Content('foo-1.0.tar.gz'))
+        for path in ('/', '/simple/', '/simple/foo/', '/d/foo/',
+                     '/search?s=f'):
+            assert client.get(path).status_code == 200, path
+        sm, im = p.security_manager, p.index_manager
+        sm.update_user('u', 'pw', 'u@x', ['manager'])
+        sm.update_group('g', ['reader'])
+        sm.update_roles(distro_id='foo', username='u', roles=['owner'])
+        sm.update_users_groups('u', ['g'])
+        sm.update_users_groups('u', ['g'])
+        sm.get_groups('u'), sm.get_roles('u', 'foo', True)
+        im.add_index_item('foo', 'ix', 'foo', '1.0')
+        im.has_index('foo', 'ix'), im.get_indexes('foo')
+        im.del_index_item('foo', 'ix', 'foo')
+        im.add_index_item('foo', 'ix', 'foo', '1.0')
+        im.remove_index('foo', 'ix')
+        assert not checked_out, len(checked_out)
+    finally:
+        gc.enable()
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -219,6 +257,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(simple_distro_index))
     suite.addTest(unittest.FunctionTestCase(distro_redirect_by_accept))
     suite.addTest(unittest.FunctionTestCase(updateuser_roles))
+    suite.addTest(unittest.FunctionTestCase(sessions_closed))
     return suite
 
 
