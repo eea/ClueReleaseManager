@@ -1,12 +1,10 @@
 from __future__ import with_statement
 import sqlalchemy as sa
 from sqlalchemy import orm
-from sqlalchemy import sql
-from sqlalchemy.ext import declarative
 
 from clue.relmgr import utils
 
-Base = declarative.declarative_base()
+Base = orm.declarative_base()
 metadata = Base.metadata
 
 
@@ -40,7 +38,8 @@ class SQLUser(Base):
     password = sa.Column(sa.String)
     email = sa.Column(sa.String)
 
-    groups = orm.relation('SQLGroup', secondary=users_groups_table)
+    groups = orm.relationship('SQLGroup', secondary=users_groups_table,
+                              overlaps='users')
 
 
 class SQLDistro(Base):
@@ -82,7 +81,8 @@ class SQLGroup(Base):
 
     groupname = sa.Column(sa.String, primary_key=True)
 
-    users = orm.relation('SQLUser', secondary=users_groups_table)
+    users = orm.relationship('SQLUser', secondary=users_groups_table,
+                             overlaps='groups')
 
     def __repr__(self):
         return '<SQLGroup %r>' % self.groupname
@@ -115,10 +115,10 @@ class SQLRoleMapping(Base):
     groupname = sa.Column(sa.String, sa.ForeignKey('groups.groupname'),
                           primary_key=True)
 
-    user = orm.relation(SQLUser, primaryjoin=username==SQLUser.username)
-    distro = orm.relation(SQLDistro,
+    user = orm.relationship(SQLUser, primaryjoin=username==SQLUser.username)
+    distro = orm.relationship(SQLDistro,
                           primaryjoin=distro_id==SQLDistro.distro_id)
-    group = orm.relation(SQLGroup,
+    group = orm.relationship(SQLGroup,
                          primaryjoin=groupname==SQLGroup.groupname)
 
 
@@ -213,7 +213,8 @@ class SecurityManager(object):
         distro = distro_id
 
         rows = ses.execute(
-            'select groupname from users_groups where username=:username',
+            sa.text('select groupname from users_groups '
+                    'where username=:username'),
             {'username': username})
         checks = [{'groupname': x[0]} for x in rows]
         checks.append({'username': username})
@@ -285,8 +286,8 @@ class SecurityManager(object):
     def get_groups(self, username):
         ses = self.sessionmaker()
         groupquery = ses.query(SQLGroup).filter_by
-        s = sql.select([users_groups_table.c.groupname],
-                       users_groups_table.c.username==username)
+        s = sa.select(users_groups_table.c.groupname).where(
+            users_groups_table.c.username==username)
         groups = set()
         for row in ses.execute(s):
             g = groupquery(groupname=row[0]).one()
@@ -301,8 +302,8 @@ class SecurityManager(object):
 
         groupdict = {}
         groupquery = ses.query(SQLGroup).filter_by
-        s = sql.select([users_groups_table.c.groupname],
-                       users_groups_table.c.username==username)
+        s = sa.select(users_groups_table.c.groupname).where(
+            users_groups_table.c.username==username)
         for row in ses.execute(s):
             g = groupquery(groupname=row[0]).one()
             groupdict[g.groupname] = g

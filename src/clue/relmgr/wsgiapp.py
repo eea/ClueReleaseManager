@@ -1,13 +1,10 @@
 import os
-import re
 import xmlrpclib
 
-import werkzeug
 from werkzeug import exceptions as werkexc
-from repoze.who import (middleware as whomiddleware,
-                        config as whoconfig, classifiers)
-from repoze.who.plugins import basicauth, sql
-from werkzeug import routing
+from werkzeug import routing, wrappers
+from werkzeug.middleware.shared_data import SharedDataMiddleware
+from werkzeug.utils import cached_property
 import jinja2
 from docutils import core as docutilscore
 
@@ -16,6 +13,24 @@ from clue.relmgr import utils, pypi
 import pkg_resources
 
 __version__ = pkg_resources.get_distribution('ClueReleaseManager').version
+
+
+# werkzeug >= 2 answers redirects with 308; clients have always seen 301
+routing.RequestRedirect.code = 301
+# the 404 page renders this unescaped; keep werkzeug 0.4's wording
+werkexc.NotFound.description = (
+    '<p>The requested URL was not found on the server.</p>'
+    '<p>If you entered the URL manually please check your spelling '
+    'and try again.</p>')
+
+
+class Request(wrappers.Request):
+    # werkzeug 3.1 caps form fields at 500kB; werkzeug 0.4 had no limit
+    # (long_description is sent as a form field on upload)
+    max_form_memory_size = None
+
+
+Response = wrappers.Response
 
 
 template_loader = jinja2.Environment(
@@ -54,30 +69,6 @@ class NoSuchDistroError(werkexc.NotFound, CommonError):
                                                 % distro_id)
 
 
-class RegexRule(routing.Rule):
-    """A raw regex-based routing rule.
-
-      >>> r = RegexRule('/foo', 'bar')
-      >>> r.match('abc')
-      >>> r.match('/foo')
-      ('bar',)
-      >>> r.bind(None)
-    """
-
-    def __init__(self, string, endpoint):
-        super(RegexRule, self).__init__(string, endpoint=endpoint)
-        self._regex = re.compile(string)
-
-    def match(self, path):
-        r = self._regex.search(path)
-        if r:
-            return (self.endpoint, )
-        return None
-
-    def bind(self, map):
-        pass
-
-
 class AbstractPyPiApp(object):
     """An app that uses a pypi instance.
 
@@ -91,7 +82,7 @@ class AbstractPyPiApp(object):
       Traceback (most recent call last):
       NotImplementedError: Please provide urlmap
 
-      >>> a.urlmap = routing.Map()
+      >>> a.urlmap = routing.Map(merge_slashes=False)
       >>> r = a(environ, start)
       >>> holder[0]
       '404 NOT FOUND'
@@ -125,13 +116,13 @@ class AbstractPyPiApp(object):
 
             attr = getattr(self, 'respond_'+endpoint, None)
             if attr is not None:
-                res = attr(werkzeug.Request(environ), **kwargs)
+                res = attr(Request(environ), **kwargs)
                 return res(environ, start_response)
 
         except werkexc.NotFound, exc:
             tmpl = self.templates.get_template('404.html')
-            req = werkzeug.Request(environ)
-            res = werkzeug.Response(tmpl.render(exc=exc,
+            req = Request(environ)
+            res = Response(tmpl.render(exc=exc,
                                                 url_root=req.url_root,
                                                 version=__version__),
                                     content_type='text/html; charset=UTF-8',
@@ -140,11 +131,11 @@ class AbstractPyPiApp(object):
         except werkexc.HTTPException, exc:
             return exc(environ, start_response)
 
-        res = werkzeug.Response(werkzeug.Request(environ).path, status=404)
+        res = Response(Request(environ).path, status=404)
         return res(environ, start_response)
 
     def globs(self, environ, **extra):
-        req = werkzeug.Request(environ)
+        req = Request(environ)
         all = {'url_root': req.url_root}
         if environ.get('REMOTE_USER', False):
             all['remote_user'] = environ['REMOTE_USER']
@@ -162,7 +153,7 @@ class SimpleIndexApp(AbstractPyPiApp):
       [u'<html><body><ul>', u'</ul></body></html>']
     """
 
-    urlmap = routing.Map()
+    urlmap = routing.Map(merge_slashes=False)
     urlmap.add(routing.Rule('/', endpoint='index'))
     urlmap.add(routing.Rule('/<distro_id>/', endpoint='distro'))
 
@@ -246,14 +237,13 @@ class PyPiInnerApp(AbstractPyPiApp):
     """WSGI app for serving up pypi functionality.
     """
 
-    urlmap = routing.Map()
+    urlmap = routing.Map(merge_slashes=False)
     urlmap.add(routing.Rule('/', methods=['POST'], endpoint='pypi_action'))
     urlmap.add(routing.Rule('/', methods=['GET'], endpoint='index'))
     urlmap.add(routing.Rule('/login', endpoint='login'))
     urlmap.add(routing.Rule('/logout', endpoint='logout'))
     urlmap.add(routing.Rule('/simple', redirect_to='simple/'))
     urlmap.add(routing.Rule('/simple/', endpoint='egg_index'))
-    #urlmap.add(RegexRule('/simple/.*', endpoint='simple'))
     urlmap.add(routing.Rule('/favicon.ico', endpoint='special_static'))
     urlmap.add(routing.Rule('/<distro_id>/', endpoint='redirect_distro'))
     urlmap.add(routing.Rule('/d/<distro_id>/', endpoint='distro'))
@@ -286,7 +276,7 @@ class PyPiInnerApp(AbstractPyPiApp):
         raise routing.RequestRedirect(url)
 
     def respond_file(self, req, distro_id, filename):
-        res = werkzeug.Response()
+        res = Response()
         res.content_type = 'application/octet-stream'
         res.response = open(self.pypi.get_file(distro_id,
                                                filename), 'rb')
@@ -389,15 +379,15 @@ class PyPiInnerApp(AbstractPyPiApp):
         if remote_user:
             raise routing.RequestRedirect(req.url_root)
 
-        return werkzeug.Response('Unauthorized', status=401)
+        return Response('Unauthorized', status=401)
 
     def respond_logout(self, req):
-        return werkzeug.Response('Unauthorized', status=401)
+        return Response('Unauthorized', status=401)
 
     def respond_pypi_action(self, req):
         #remote_user = req.environ.get('REMOTE_USER', None)
         #if not remote_user:
-        #    res = werkzeug.Response('Unauthorized', status=401)
+        #    res = Response('Unauthorized', status=401)
         #    return res
 
         params = req.values.to_dict()
@@ -406,14 +396,14 @@ class PyPiInnerApp(AbstractPyPiApp):
 
         try:
             self.pypi.perform_action(action, **params)
-            res = werkzeug.Response(content_type='text/plain; charset=UTF-8')
-            res.response = 'OK'
+            res = Response(content_type='text/plain; charset=UTF-8')
+            res.set_data('OK')
         except pypi.SecurityError, err:
-            res = werkzeug.Response('Forbidden', 403)
-            res.response = str(err)
+            res = Response('Forbidden', 403)
+            res.set_data(str(err))
         except pypi.PyPiError, err:
-            res = werkzeug.Response('Forbidden', 403)
-            res.response = str(err)
+            res = Response('Forbidden', 403)
+            res.set_data(str(err))
 
         return res
 
@@ -442,7 +432,7 @@ class VirtualHostMiddleware(object):
         if not self.baseurl:
             return self.app(environ, start_response)
 
-        req = werkzeug.Request(environ)
+        req = Request(environ)
         script_name = new_script_name = environ.get('SCRIPT_NAME', '')
         http_host = new_http_host = environ.get('HTTP_HOST', '')
 
@@ -496,13 +486,13 @@ class PyPiApp(object):
         self.self_register = self_register
         self.backup_pypis = backup_pypis
 
-    @werkzeug.cached_property
+    @cached_property
     def pypi(self):
         return self.pypi_factory(self.basefiledir,
                                  self.sqluri,
                                  self.self_register)
 
-    @werkzeug.cached_property
+    @cached_property
     def app(self):
         innerapp = PyPiInnerApp(pypi=self.pypi, backup_pypis=self.backup_pypis)
         innerapp.logger = self.logger
@@ -545,7 +535,7 @@ class PyPiApp(object):
 
         # we want as minimal checks as possible for static data
         # -- no security, no vh, etc
-        app = werkzeug.SharedDataMiddleware(
+        app = SharedDataMiddleware(
             app, {'/static': ('clue.relmgr', 'static')})
         innerapp.top = app
 

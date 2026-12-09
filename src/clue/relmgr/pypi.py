@@ -4,6 +4,7 @@ import datetime
 from clue.relmgr import model, utils
 import sqlalchemy as sa
 from sqlalchemy import orm
+from sqlalchemy.pool import NullPool
 import threading
 import pkg_resources
 from setuptools import package_index
@@ -106,7 +107,9 @@ class PyPi(object):
     @property
     def engine(self):
         if self._engine is None:
-            self._engine = sa.create_engine(self.sqluri)
+            # NullPool: the sqlalchemy 1.x default for sqlite files; 2.0's
+            # QueuePool would share connections across forked workers
+            self._engine = sa.create_engine(self.sqluri, poolclass=NullPool)
             model.metadata.create_all(self.engine)
         return self._engine
 
@@ -275,8 +278,8 @@ class PyPi(object):
         if order_by is not None:
             vals = []
             for x in order_by.split(','):
-                vals.append('distros_'+x.strip())
-            query = query.order_by(','.join(vals))
+                vals.append('distros.'+x.strip())
+            query = query.order_by(sa.text(','.join(vals)))
 
         distros = [x for x in query
                    if self.has_role(x.distro_id,
@@ -290,8 +293,8 @@ class PyPi(object):
         if order_by is not None:
             vals = []
             for x in order_by.split(','):
-                vals.append('distros_'+x.strip())
-            query = query.order_by(','.join(vals))
+                vals.append('distros.'+x.strip())
+            query = query.order_by(sa.text(','.join(vals)))
 
         distros = [x for x in query
                    if self.has_role(x.distro_id,

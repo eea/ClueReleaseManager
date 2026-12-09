@@ -4,8 +4,9 @@ import os
 import sys
 
 import pkg_resources
-import werkzeug
 from werkzeug import _internal
+from werkzeug.debug import DebuggedApplication
+from werkzeug.serving import run_simple
 
 from clue.relmgr import utils, wsgiapp
 
@@ -77,7 +78,7 @@ class Runner(object):
             logger=utils.logger)
 
         if options.debug:
-            app = werkzeug.DebuggedApplication(app, evalex=True)
+            app = DebuggedApplication(app, evalex=True)
 
         _internal._logger = utils.werklogger
 
@@ -88,10 +89,10 @@ class Runner(object):
             pypiapp.pypi.setup_model()
             utils.logger.info('Database initialized')
 
-        werkzeug.run_simple(options.host,
-                            int(options.port),
-                            app,
-                            use_reloader=options.debug)
+        run_simple(options.host,
+                   int(options.port),
+                   app,
+                   use_reloader=options.debug)
 
 main = Runner().main
 

@@ -2,7 +2,7 @@ from __future__ import with_statement
 
 import logging
 import os
-import werkzeug
+from werkzeug.wrappers import Response
 import urllib2
 
 logger = logging.getLogger('clue.relmgr')
@@ -27,7 +27,7 @@ class respond(object):
     def __get__(self, obj, *args, **kwargs):
 
         def newfunc(*args, **kwargs):
-            r = werkzeug.Response(content_type=self.content_type)
+            r = Response(content_type=self.content_type)
             r.response = self.func(obj, *args, **kwargs)
             return r
         return newfunc
