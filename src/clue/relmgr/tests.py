@@ -78,6 +78,28 @@ def upload_sets_metadata():
         shutil.rmtree(tmp)
 
 
+def make_app(tmp):
+    """the WSGI app on an empty repository in tmp, and a test client"""
+    from werkzeug.test import Client
+    from clue.relmgr import wsgiapp
+
+    app = wsgiapp.PyPiApp(os.path.join(tmp, 'files'),
+                          sqluri='sqlite:///' + os.path.join(tmp, 'db'))
+    return app.pypi, Client(app)
+
+
+def distro_without_keywords():
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.update_metadata('foo', summary='s')
+        res = client.get('/d/foo/')
+        assert res.status_code == 200, res.status
+        assert b'<h1>foo</h1>' in res.data
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -99,6 +121,7 @@ def test_suite():
 
     suite.addTest(unittest.FunctionTestCase(upload_strips_path))
     suite.addTest(unittest.FunctionTestCase(upload_sets_metadata))
+    suite.addTest(unittest.FunctionTestCase(distro_without_keywords))
     return suite
 
 

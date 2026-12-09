@@ -427,7 +427,7 @@ class PyPiInnerApp(AbstractPyPiApp):
 
     def rst_format(self, s):
         published = docutilscore.publish_parts(
-            s, settings_overrides={'halt_level': 10},
+            s or '', settings_overrides={'halt_level': 10},
             writer_name='html')
         return '<div class="rst">'+published['html_body']+'</div>'
 
