@@ -36,6 +36,10 @@ class Runner(object):
                           action='store_true',
                           help='Activate debug mode',
                           default=False)
+        parser.add_option('--processes', dest='processes', type='int',
+                          help='Number of worker processes to fork, '
+                               'defaults to 1',
+                          default=1)
         parser.add_option('-s', '--self-register', dest='self_register',
                           action='store_true',
                           help='Allow self-registration',
@@ -91,7 +95,8 @@ class Runner(object):
         run_simple(options.host,
                    int(options.port),
                    app,
-                   use_reloader=options.debug)
+                   use_reloader=options.debug,
+                   processes=options.processes)
 
 main = Runner().main
 

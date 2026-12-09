@@ -15,6 +15,8 @@
 # - /d/<id>/i/<index> erroring before its first chunk: 500 instead of a
 #   dropped connection
 # - /static/*.css: content-type gains '; charset=utf-8'
+# Intended change in 3.0: an upload named ../../../evil.tar.gz lands in the
+# distro's directory, not in the volume root.
 set -euo pipefail
 
 IMAGE=$1 DATA=$(realpath "$2") OUT=$3; shift 3
@@ -51,7 +53,7 @@ get() {  # get PATH [curl args...] -> status, Location, Content-Type, body
 
 dump() {  # DB schema+rows (timestamps masked) and files tree
   sqlite3 "$WORK/$1/cluerelmgr.db" .dump | sed -E 's/[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+/<TS>/g'
-  (cd "$WORK/$1" && find files -type f | sort | xargs -r -d '\n' sha256sum)
+  (cd "$WORK/$1" && find . -type f ! -name cluerelmgr.db | sort | xargs -r -d '\n' sha256sum)
 }
 
 # ---- reads, on an untouched copy ----
@@ -86,6 +88,7 @@ post() { echo "=== POST $*"; (cd "$WORK" && curl -s -w ' [%{http_code}]\n' "$@" 
 *rst*'
   post -F :action=file_upload -F name=golden_test -F version=0.1 -F content=@golden_test-0.1.tar.gz
   post -F :action=file_upload -F name=golden-new -F version=0.1 -F content=@golden_test-0.1.tar.gz
+  post -F :action=file_upload -F name=golden_test -F version=0.1 -F 'content=@golden_test-0.1.tar.gz;filename=../../../evil.tar.gz'
   post -F :action=nope
   adm updateuser gu pw gu@x manager golden_test:reader
   adm updategroup gg reader

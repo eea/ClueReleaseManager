@@ -266,7 +266,9 @@ class PyPi(object):
             content = [content]
 
         for content_item in content:
-            target = os.path.join(targetdir, content_item.filename)
+            # basename: the upload's filename is client-supplied
+            target = os.path.join(targetdir,
+                                  os.path.basename(content_item.filename))
             content_item.save(target)
             self.logger.debug('Added file "%s" to "%s"' %
                               (content_item.filename, distro_id))

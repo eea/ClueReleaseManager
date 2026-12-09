@@ -1,4 +1,6 @@
+import io
 import os
+import shutil
 import unittest
 import doctest
 import logging
@@ -23,6 +25,27 @@ def teardown_sql(test):
     os.remove(test.globs['dbfile'])
 
 
+def upload_strips_path():
+    from clue.relmgr import pypi
+
+    class Content(utils.AbstractContent):
+        filename = '../../../evil.egg'
+
+        def setup_stream(self):
+            return io.BytesIO(b'x')
+
+    tmp = tempfile.mkdtemp()
+    try:
+        files = os.path.join(tmp, 'files')
+        p = pypi.PyPi(files, 'sqlite:///' + os.path.join(tmp, 'db'))
+        p.update_metadata('foo')
+        p.upload_files('foo', Content())
+        assert os.listdir(os.path.join(files, 'f', 'foo')) == ['evil.egg']
+        assert sorted(os.listdir(tmp)) == ['db', 'files']
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -42,6 +65,7 @@ def test_suite():
     suite.addTest(doctest.DocTestSuite('clue.relmgr.utils',
                                        optionflags=flags))
 
+    suite.addTest(unittest.FunctionTestCase(upload_strips_path))
     return suite
 
 

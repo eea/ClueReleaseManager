@@ -113,6 +113,8 @@ Server Command-Line Options
                             Base directory to store uploaded files,
                             defaults to files
       -d, --debug           Activate debug mode
+      --processes=PROCESSES
+                            Number of worker processes to fork, defaults to 1
       -s, --self-register   Allow self-registration
       -u BASEURL, --baseurl=BASEURL
                             The base url used in case of proxying
