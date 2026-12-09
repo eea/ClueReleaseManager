@@ -4,7 +4,7 @@ import os
 import sys
 from importlib import metadata
 
-from werkzeug import _internal
+from werkzeug import _internal, serving
 from werkzeug.debug import DebuggedApplication
 from werkzeug.serving import run_simple
 
@@ -85,6 +85,8 @@ class Runner(object):
             app = DebuggedApplication(app, evalex=True)
 
         _internal._logger = utils.werklogger
+        # plain request log lines: werkzeug 3 adds ANSI colours, 0.4 did not
+        serving._log_add_style = False
 
         if os.environ.get('WERKZEUG_RUN_MAIN') != 'true':
             utils.logger.info('Starting up ClueReleaseManager v%s'
