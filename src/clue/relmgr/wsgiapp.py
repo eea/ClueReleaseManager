@@ -357,16 +357,17 @@ class PyPiInnerApp(AbstractPyPiApp):
                                                filename), 'rb')
         return res
 
-    @utils.respond
     def respond_customindex(self, req, distro_id, indexname):
-        index = self.pypi.get_index(distro_id, indexname)
-
-        yield u'<html><body><ul>'
-
-        for distro, pkgdistro, fname in index:
-            yield (u'<li><a href="../../%s/f/%s">%s</a></li>'
-                   % (distro.distro_id, fname, fname))
-        yield u'</ul></body></html>'
+        if indexname not in self.pypi.get_indexes(distro_id):
+            raise werkexc.NotFound(
+                u'No index "%s" for distro "%s"' % (indexname, distro_id))
+        res = [u'<html><body><ul>']
+        for distro, pkgdistro, fname in self.pypi.get_index(distro_id,
+                                                            indexname):
+            res.append(u'<li><a href="../../%s/f/%s">%s</a></li>'
+                       % (distro.distro_id, fname, fname))
+        res.append(u'</ul></body></html>')
+        return Response(res, content_type='text/html; charset=UTF-8')
 
     @utils.respond
     def respond_egg_index(self, req):
@@ -384,7 +385,7 @@ class PyPiInnerApp(AbstractPyPiApp):
     def respond_index(self, req, distro_id=None):
         tmpl = self.templates.get_template('browser.html')
         latest = self.pypi.get_distros('last_updated desc')
-        page_num = int(req.args.get('page_num', 1))
+        page_num = req.args.get('page_num', 1, type=int)  # bad: page 1
         page = utils.Page(latest, page_num, 20)
         yield tmpl.render(page=page,
                           latest_changes=page,
@@ -396,7 +397,7 @@ class PyPiInnerApp(AbstractPyPiApp):
         s = req.values.get('s', '')
         tmpl = self.templates.get_template('search.html')
         results = self.pypi.search(s)
-        page_num = int(req.args.get('page_num', 1))
+        page_num = req.args.get('page_num', 1, type=int)  # bad: page 1
         page = utils.Page(results, page_num, 20)
         yield tmpl.render(s=s,
                           items=page,

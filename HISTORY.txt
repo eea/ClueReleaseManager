@@ -24,7 +24,9 @@ Changelog
       as its index URL
     - distro pages without keywords or description no longer fail
     - directories inside a distro folder are no longer listed as files
-    - custom indexes (/d/<id>/i/<index>, setupindex) work
+    - custom indexes (/d/<id>/i/<index>, setupindex) work; an unknown
+      index is a 404
+    - a non-numeric page_num shows page 1 (it dropped the connection)
     - /<name>/ sends browsers to the distro page by their preferred type
     - --backup-pypi uses PyPI's JSON API (the XML-RPC search is gone)
     - updateuser gives the roles to the user, not to a same-named group

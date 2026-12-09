@@ -125,6 +125,7 @@ def custom_index():
         assert res.data == (b'<html><body><ul><li><a href="../../my_pkg/f/'
                             b'my_pkg-0.1.tar.gz">my_pkg-0.1.tar.gz</a></li>'
                             b'</ul></body></html>'), res.data
+        assert client.get('/d/foo/i/nope').status_code == 404
     finally:
         shutil.rmtree(tmp)
 
@@ -283,6 +284,19 @@ def backup_pypi():
         shutil.rmtree(tmp)
 
 
+def bad_page_num():
+    tmp = tempfile.mkdtemp()
+    try:
+        p, client = make_app(tmp)
+        p.update_metadata('foo')
+        for path in ('/', '/search'):
+            first = client.get(path).data
+            res = client.get(path + '?page_num=x')
+            assert (res.status_code, res.data) == (200, first), path
+    finally:
+        shutil.rmtree(tmp)
+
+
 def test_suite():
     logging.basicConfig()
     utils.logger.setLevel(logging.ERROR)
@@ -312,6 +326,7 @@ def test_suite():
     suite.addTest(unittest.FunctionTestCase(updateuser_roles))
     suite.addTest(unittest.FunctionTestCase(sessions_closed))
     suite.addTest(unittest.FunctionTestCase(backup_pypi))
+    suite.addTest(unittest.FunctionTestCase(bad_page_num))
     return suite
 
 
