@@ -111,7 +111,7 @@ class PyPi(object):
       ...     def all(self):
       ...         return []
       ...     def add(self, o):
-      ...         self.objs[o.username] = o
+      ...         self.objs[getattr(o, 'username', None) or o.distro_id] = o
       ...     def commit(self):
       ...         pass
       ...     def close(self):
@@ -128,9 +128,9 @@ class PyPi(object):
       >>> objs
       {'foo': <clue.relmgr.model.SQLUser object ...>}
 
-      >>> pypi.perform_action('file_upload', name='foo', content='bar')
-      Traceback (most recent call last):
-      ValueError: no such distro, "foo"
+      >>> pypi.perform_action('submit', name='Bar', version='1.0')
+      >>> objs['bar'].name, objs['bar'].version
+      ('Bar', '1.0')
     """
 
     logger = utils.logger

@@ -35,7 +35,7 @@ class Runner(object):
       ...     security_manager=MockSecurity())
 
       >>> runner.main([], [])
-      Usage: setup.py <cmd> [<arg1>, <arg2>...]
+      Usage: ...<cmd> [<arg1>, <arg2>...]
       <BLANKLINE>
           Where <cmd> can be:
               setupindex <distro_id> <indexname> <eggreq1> [<eggreq2> ...]
