@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}{{ super() }} :: {{ exc }}{% endblock %}
+{% block title %}{{ super() }} :: {{ exc.code }} {{ exc.name }}{% endblock %}
 {% block content %}
-<h1>{{ exc }}</h1>
+<h1>{{ exc.code }} {{ exc.name }}</h1>
 {{ exc.description }}
 {% endblock %}

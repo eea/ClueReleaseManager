@@ -1,12 +1,9 @@
-from __future__ import with_statement
 import sqlalchemy as sa
 from sqlalchemy import orm
-from sqlalchemy import sql
-from sqlalchemy.ext import declarative
 
 from clue.relmgr import utils
 
-Base = declarative.declarative_base()
+Base = orm.declarative_base()
 metadata = Base.metadata
 
 
@@ -20,9 +17,9 @@ users_groups_table = sa.Table(
 
 
 def _u(s):
-    if isinstance(s, unicode):
+    if isinstance(s, str):
         return s
-    return unicode(s, 'utf-8')
+    return str(s, 'utf-8')
 
 
 class SQLUser(Base):
@@ -40,7 +37,8 @@ class SQLUser(Base):
     password = sa.Column(sa.String)
     email = sa.Column(sa.String)
 
-    groups = orm.relation('SQLGroup', secondary=users_groups_table)
+    groups = orm.relationship('SQLGroup', secondary=users_groups_table,
+                              overlaps='users')
 
 
 class SQLDistro(Base):
@@ -82,7 +80,8 @@ class SQLGroup(Base):
 
     groupname = sa.Column(sa.String, primary_key=True)
 
-    users = orm.relation('SQLUser', secondary=users_groups_table)
+    users = orm.relationship('SQLUser', secondary=users_groups_table,
+                             overlaps='groups')
 
     def __repr__(self):
         return '<SQLGroup %r>' % self.groupname
@@ -115,10 +114,10 @@ class SQLRoleMapping(Base):
     groupname = sa.Column(sa.String, sa.ForeignKey('groups.groupname'),
                           primary_key=True)
 
-    user = orm.relation(SQLUser, primaryjoin=username==SQLUser.username)
-    distro = orm.relation(SQLDistro,
+    user = orm.relationship(SQLUser, primaryjoin=username==SQLUser.username)
+    distro = orm.relationship(SQLDistro,
                           primaryjoin=distro_id==SQLDistro.distro_id)
-    group = orm.relation(SQLGroup,
+    group = orm.relationship(SQLGroup,
                          primaryjoin=groupname==SQLGroup.groupname)
 
 
@@ -135,8 +134,8 @@ class SecurityManager(object):
     At first there would be no roles for the foobar user since the user
     hasn't been added to the db yet.
 
-      >>> sm.get_roles('foobar')
-      set([u'authenticated'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated']
 
     So now we add users.
 
@@ -148,8 +147,8 @@ class SecurityManager(object):
       >>> ses.add(SQLRoleMapping('manager', '', 'foobar', ''))
       >>> ses.commit()
 
-      >>> sm.get_roles('foobar')
-      set([u'manager', u'authenticated'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated', 'manager']
 
     Next we add some groups with roles.
 
@@ -162,8 +161,8 @@ class SecurityManager(object):
       >>> u.groups.append(g)
       >>> ses.commit()
 
-      >>> sm.get_roles('foobar')
-      set([u'manager', u'authenticated', u'reader2'])
+      >>> sorted(sm.get_roles('foobar'))
+      ['authenticated', 'manager', 'reader2']
 
     So far it's just been querying global roles.  Distro-specific
     roles should work similarly.
@@ -174,19 +173,19 @@ class SecurityManager(object):
 
       >>> ses.add(SQLDistro('distro1', 'Distro 1'))
       >>> ses.commit()
-      >>> sm.get_roles('foobar', 'distro1')
-      set([u'authenticated'])
+      >>> sorted(sm.get_roles('foobar', 'distro1'))
+      ['authenticated']
 
       >>> ses.add(SQLRoleMapping('reader3', 'distro1', '', 'group2'))
       >>> ses.commit()
-      >>> sm.get_roles('foobar', 'distro1')
-      set([u'authenticated', u'reader3'])
+      >>> sorted(sm.get_roles('foobar', 'distro1'))
+      ['authenticated', 'reader3']
 
     And now for groups.
 
       >>> sm.update_users_groups('foobar', ['group1', 'group2'])
       >>> ses.query(SQLUser).filter_by(username='foobar').first().groups
-      [<SQLGroup u'group1'>, <SQLGroup u'group2'>]
+      [<SQLGroup 'group1'>, <SQLGroup 'group2'>]
     """
 
     logger = utils.logger
@@ -207,13 +206,15 @@ class SecurityManager(object):
             self._populate_roles(ses, roles, u'anonymous',
                                  distro_id, also_global)
 
+        ses.close()
         return roles
 
     def _populate_roles(self, ses, roles, username, distro_id, also_global):
         distro = distro_id
 
         rows = ses.execute(
-            'select groupname from users_groups where username=:username',
+            sa.text('select groupname from users_groups '
+                    'where username=:username'),
             {'username': username})
         checks = [{'groupname': x[0]} for x in rows]
         checks.append({'username': username})
@@ -227,7 +228,7 @@ class SecurityManager(object):
         if distro_id is None:
             return
 
-        if isinstance(distro, basestring):
+        if isinstance(distro, str):
             q = ses.query(SQLDistro)
             distro = q.filter_by(distro_id=distro_id).first()
             if distro is None:
@@ -253,9 +254,10 @@ class SecurityManager(object):
         u.password = password
         u.email = email
 
-        self._update_roles(ses, groupname=name, roles=roles)
+        self._update_roles(ses, username=name, roles=roles)
 
         ses.commit()
+        ses.close()
         self.logger.info('User "%s" updated' % name)
 
     def update_group(self, name, roles=[]):
@@ -269,6 +271,7 @@ class SecurityManager(object):
         self._update_roles(ses, groupname=name, roles=roles)
 
         ses.commit()
+        ses.close()
         self.logger.info('Group "%s" updated' % name)
 
     def update_roles(self, distro_id='', username='',
@@ -276,6 +279,7 @@ class SecurityManager(object):
         ses = self.sessionmaker()
         self._update_roles(ses, distro_id, username, groupname, roles)
         ses.commit()
+        ses.close()
 
         if groupname:
             self.logger.info('Roles for group "%s" updated' % groupname)
@@ -285,12 +289,13 @@ class SecurityManager(object):
     def get_groups(self, username):
         ses = self.sessionmaker()
         groupquery = ses.query(SQLGroup).filter_by
-        s = sql.select([users_groups_table.c.groupname],
-                       users_groups_table.c.username==username)
+        s = sa.select(users_groups_table.c.groupname).where(
+            users_groups_table.c.username==username)
         groups = set()
         for row in ses.execute(s):
             g = groupquery(groupname=row[0]).one()
             groups.add(g.groupname)
+        ses.close()
         return groups
 
     def update_users_groups(self, username, groups):
@@ -301,8 +306,8 @@ class SecurityManager(object):
 
         groupdict = {}
         groupquery = ses.query(SQLGroup).filter_by
-        s = sql.select([users_groups_table.c.groupname],
-                       users_groups_table.c.username==username)
+        s = sa.select(users_groups_table.c.groupname).where(
+            users_groups_table.c.username==username)
         for row in ses.execute(s):
             g = groupquery(groupname=row[0]).one()
             groupdict[g.groupname] = g
@@ -312,6 +317,7 @@ class SecurityManager(object):
         if g1 == g2:
             self.logger.info('Groups for user "%s" unchanged since no '
                              'changes needed' % username)
+            ses.close()
             return
 
         self.logger.info('original: ' + ', '.join(g1))
@@ -319,7 +325,7 @@ class SecurityManager(object):
         ses.execute(users_groups_table.delete().where(
             users_groups_table.c.username==username))
 
-        keys = groupdict.keys()
+        keys = list(groupdict.keys())
         for x in keys:
             if x not in groups:
                 del groupdict[x]
@@ -329,7 +335,6 @@ class SecurityManager(object):
                 newgroup = ses.query(SQLGroup).filter_by(groupname=g).first()
                 if newgroup is None:
                     newgroup = SQLGroup()
-                    newgroup.username = username
                     newgroup.groupname = g
                     self.logger.info('Created new group: ' + g)
                     ses.add(newgroup)
@@ -341,6 +346,7 @@ class SecurityManager(object):
                 username=username, groupname=gname)
             ses.execute(s)
         ses.commit()
+        ses.close()
 
         self.logger.info('Groups for user "%s" updated' % username)
 
@@ -371,7 +377,7 @@ class SecurityManager(object):
                 continue
             remaining.append(mapping.role)
 
-        if set(remaining) != roles:
+        if set(remaining) != set(roles):
             for role in roles:
                 if role in remaining:
                     continue
@@ -417,7 +423,7 @@ class IndexManager(object):
 
       >>> im.add_index_item('distro1', 'foobar', 'distro1', 'v1')
       >>> im.get_indexes('distro1')
-      {u'foobar': [u'Distro_1==v1']}
+      {'foobar': ['Distro_1==v1']}
 
     Deleting an index item works with ``del_index_item``.
 
@@ -444,13 +450,16 @@ class IndexManager(object):
                                  % x.target_distro_id)
             index.append(d.name+'=='+x.target_version)
 
+        ses.close()
         return indexes
 
     def has_index(self, distro_id, index):
         ses = self.sessionmaker()
         indexq = ses.query(SQLIndexItem)
         q = indexq.filter_by(distro_id=distro_id, indexname=index)
-        return q.first() is not None
+        found = q.first() is not None
+        ses.close()
+        return found
 
     def remove_index(self, distro_id, index):
         ses = self.sessionmaker()
@@ -463,6 +472,7 @@ class IndexManager(object):
             ses.delete(x)
 
         ses.commit()
+        ses.close()
 
     def add_index_item(self, distro_id, indexname,
                        target_distro_id, target_version):
@@ -474,6 +484,7 @@ class IndexManager(object):
         entry.target_version = target_version
         ses.add(entry)
         ses.commit()
+        ses.close()
 
     def del_index_item(self, distro_id, indexname,
                        target_distro_id):
@@ -483,3 +494,4 @@ class IndexManager(object):
                                 target_distro_id=target_distro_id):
             ses.delete(item)
         ses.commit()
+        ses.close()

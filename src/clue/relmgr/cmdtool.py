@@ -4,8 +4,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import venv
 
-import pkg_resources
+from packaging.requirements import Requirement
 
 from clue.relmgr import utils
 from clue.relmgr.pypi import PyPi
@@ -34,7 +35,7 @@ class Runner(object):
       ...     security_manager=MockSecurity())
 
       >>> runner.main([], [])
-      Usage: setup.py <cmd> [<arg1>, <arg2>...]
+      Usage: ...<cmd> [<arg1>, <arg2>...]
       <BLANKLINE>
           Where <cmd> can be:
               setupindex <distro_id> <indexname> <eggreq1> [<eggreq2> ...]
@@ -157,7 +158,7 @@ class Runner(object):
             self.setupindex(pypi, args[0], args[1], args[2:],
                             overwrite=options.overwrite)
         else:
-            print "No such command: %s" % cmd
+            print("No such command: %s" % cmd)
 
     def setupindex(self, pypi, distro_id, indexname, reqs, overwrite=False):
         if len(reqs) == 0:
@@ -169,45 +170,44 @@ class Runner(object):
                              'already exists, use --overwrite to overwrite'
                              % (indexname, distro_id))
 
-        try:
-            d = pkg_resources.get_distribution('virtualenv')
-        except pkg_resources.DistributionNotFound, e:
-            raise EnvironmentError('Please install "virtualenv"')
-
-        import virtualenv
-
         path = tempfile.mkdtemp()
-        print 'Using "%s" for temporary virtualenv' % path
+        print('Using "%s" for temporary virtualenv' % path)
         if overwrite:
-            print 'Will overwrite index it if already exists'
-        virtualenv.logger = virtualenv.Logger([(logging.ERROR, sys.stdout)])
-        virtualenv.create_environment(path)
-        easy_install_path = os.path.join(path, 'bin', 'easy_install')
-        subprocess.call([easy_install_path, 'pip'])
+            print('Will overwrite index it if already exists')
+        venv.create(path, with_pip=True)
 
         pip_path = os.path.join(path, 'bin', 'pip')
         subprocess.call([pip_path, 'install'] + list(reqs))
 
         froze = subprocess.Popen([pip_path, 'freeze'],
-                                 stdout=subprocess.PIPE).communicate()[0]
+                                 stdout=subprocess.PIPE,
+                                 text=True).communicate()[0]
 
-        print
+        print()
         if overwrite and pypi.index_manager.has_index(distro_id, indexname):
             pypi.index_manager.remove_index(distro_id, indexname)
-            print 'Removed existing index'
+            print('Removed existing index')
 
-        index_reqs = [x.strip() for x in froze.split('\n') if x.strip()]
-        for x in index_reqs:
-            req = pkg_resources.Requirement.parse(x)
+        index_reqs = []
+        for x in froze.split('\n'):
+            if not x.strip():
+                continue
+            req = Requirement(x)
+            target = utils.make_distro_id(req.name)
+            if pypi.get_distro(target) is None:
+                # an index can only list files hosted here
+                print('Skipped %s: not a distro on this server' % x.strip())
+                continue
             pypi.index_manager.add_index_item(distro_id,
                                               indexname,
-                                              req.project_name,
-                                              req.specs[0][1])
+                                              target,
+                                              next(iter(req.specifier)).version)
+            index_reqs.append(x)
 
-        print 'Created index "%s" for distro "%s" with the ' \
-              'following requirements' % (distro_id, indexname)
+        print('Created index "%s" for distro "%s" with the '
+              'following requirements' % (indexname, distro_id))
         for x in index_reqs:
-            print '  ', x.strip()
+            print('  ', x.strip())
 
 
 main = Runner().main

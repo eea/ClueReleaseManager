@@ -113,6 +113,8 @@ Server Command-Line Options
                             Base directory to store uploaded files,
                             defaults to files
       -d, --debug           Activate debug mode
+      --processes=PROCESSES
+                            Number of worker processes to fork, defaults to 1
       -s, --self-register   Allow self-registration
       -u BASEURL, --baseurl=BASEURL
                             The base url used in case of proxying
@@ -127,7 +129,8 @@ Server Command-Line Options
                             index servers are configured they will be
                             queried if the user browsing this server has
                             the adddistro role and the this server will
-                            be updated with all metadata and files.
+                            be updated with all metadata and files. Give
+                            the JSON API base, e.g. https://pypi.org/pypi
 
 Credits
 =======

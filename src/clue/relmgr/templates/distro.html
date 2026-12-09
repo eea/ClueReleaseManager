@@ -18,7 +18,7 @@
     <dd> {{ distro.last_updated.strftime('%Y-%m-%d') }} </dd>
     <dt>Keywords:</dt>
     <dd>
-      {% for keyword in distro.keywords.split() %}
+      {% for keyword in (distro.keywords or '').split() %}
       <a href="{{ url_root }}search?s={{ keyword  }}">{{ keyword }}</a>
       {% endfor %}
     </dd>

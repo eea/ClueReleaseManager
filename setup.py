@@ -1,9 +1,6 @@
-from ez_setup import use_setuptools
-use_setuptools()
+from setuptools import find_packages, setup
 
-from setuptools import setup
-
-base_version = '0.3.3'
+base_version = '1.0.0'
 
 readme = open('README.txt').read().strip()
 history = open('HISTORY.txt').read().strip()
@@ -15,7 +12,7 @@ setup(name='ClueReleaseManager',
       description="An implementation of a PyPi server",
       long_description=readme + "\n" + history,
       classifiers=[
-          "Programming Language :: Python",
+          "Programming Language :: Python :: 3",
           "Topic :: Software Development :: Libraries :: Python Modules",
           ],
       keywords='',
@@ -24,17 +21,17 @@ setup(name='ClueReleaseManager',
       url=url,
       license='BSD',
       package_dir={'': 'src'},
-      packages=['clue'],
-      include_package_data=True,
+      packages=find_packages('src'),
+      package_data={'clue.relmgr.templates': ['*.html'],
+                    'clue.relmgr.static': ['*.css', '*.ico']},
       zip_safe=False,
-      test_suite="clue.relmgr.tests.test_suite",
+      python_requires=">=3.13",
       install_requires=[
-          'setuptools == 38.2.3',
-          'SQLAlchemy == 1.1.15',
-          'repoze.who == 1.0.19',
-          'Werkzeug == 0.4.1',
-          'Jinja2 == 2.10',
-          'docutils == 0.14',
+          'SQLAlchemy == 2.1.10',
+          'Werkzeug == 3.1.9',
+          'Jinja2 == 3.1.6',
+          'docutils == 0.15.2',  # newer versions change the description HTML
+          'packaging == 26.4',
           ],
       entry_points={
           'console_scripts': [

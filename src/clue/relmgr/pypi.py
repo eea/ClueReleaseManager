@@ -1,12 +1,13 @@
-from __future__ import with_statement
 import os
+import re
 import datetime
 from clue.relmgr import model, utils
 import sqlalchemy as sa
 from sqlalchemy import orm
+from sqlalchemy.pool import NullPool
 import threading
-import pkg_resources
-from setuptools import package_index
+from packaging.requirements import Requirement
+from packaging.version import InvalidVersion, Version
 
 active_info = threading.local()
 
@@ -34,6 +35,12 @@ READER_ROLE = 'reader'
 MANAGER_ROLE = 'manager'
 ADD_DISTRO_ROLE = 'adddistro'
 
+# the distro columns a client may set; distro_id, name, owner and
+# last_updated are the server's
+METADATA_FIELDS = ('author_email', 'classifiers', 'description',
+                   'download_url', 'home_page', 'keywords', 'license',
+                   'metadata_version', 'platform', 'summary', 'version')
+
 
 def get_active_user():
     return 'eea'
@@ -50,7 +57,39 @@ class SimplePyPi(object):
 
 
 def version_info(s):
-    return pkg_resources.parse_version(os.path.basename(s))
+    return utils.legacy_version_key(os.path.basename(s))
+
+
+def _safe_version(v):
+    try:
+        return str(Version(v))
+    except InvalidVersion:
+        return re.sub('[^A-Za-z0-9.]+', '-', v.replace(' ', '.'))
+
+
+def file_versions(fname):
+    """Versions setuptools.package_index.distros_for_filename read from a
+    file name.
+
+      >>> file_versions('foo.bar-1.0-py2.7.egg')
+      ['1.0']
+      >>> file_versions('foo-bar-1.0.tar.gz')
+      ['bar-1.0', '1.0', '']
+      >>> file_versions('foo-1.0-py2.7.tar.gz'), file_versions('foo.whl')
+      ([], [])
+    """
+    if fname.endswith('.egg.zip'):
+        fname = fname[:-4]
+    if fname.endswith('.egg') and '-' in fname:
+        return [_safe_version(fname[:-4].split('-')[1])]
+    for ext in ('.tar.gz', '.tar.bz2', '.tar', '.zip', '.tgz'):
+        if fname.endswith(ext):
+            parts = fname[:-len(ext)].split('-')
+            if any(re.match(r'py\d\.\d$', p) for p in parts[2:]):
+                return []
+            return [_safe_version('-'.join(parts[p:]))
+                    for p in range(1, len(parts) + 1)]
+    return []
 
 
 class PyPi(object):
@@ -72,8 +111,10 @@ class PyPi(object):
       ...     def all(self):
       ...         return []
       ...     def add(self, o):
-      ...         self.objs[o.username] = o
+      ...         self.objs[getattr(o, 'username', None) or o.distro_id] = o
       ...     def commit(self):
+      ...         pass
+      ...     def close(self):
       ...         pass
       ...     def first(self):
       ...         return None
@@ -87,9 +128,9 @@ class PyPi(object):
       >>> objs
       {'foo': <clue.relmgr.model.SQLUser object ...>}
 
-      >>> pypi.perform_action('file_upload', name='foo', content='bar')
-      Traceback (most recent call last):
-      ValueError: no such distro, "foo"
+      >>> pypi.perform_action('submit', name='Bar', version='1.0')
+      >>> objs['bar'].name, objs['bar'].version
+      ('Bar', '1.0')
     """
 
     logger = utils.logger
@@ -106,7 +147,9 @@ class PyPi(object):
     @property
     def engine(self):
         if self._engine is None:
-            self._engine = sa.create_engine(self.sqluri)
+            # NullPool: the sqlalchemy 1.x default for sqlite files; 2.0's
+            # QueuePool would share connections across forked workers
+            self._engine = sa.create_engine(self.sqluri, poolclass=NullPool)
             model.metadata.create_all(self.engine)
         return self._engine
 
@@ -164,7 +207,7 @@ class PyPi(object):
         action(self, **kwargs)
 
     def get_active_user(self):
-	return 'eea'
+        return 'eea'
         return get_active_user()
 
     def has_role(self, distro_id, *roles):
@@ -181,6 +224,7 @@ class PyPi(object):
 
     def update_metadata(self, name, **kwargs):
         distro_id = utils.make_distro_id(name)
+        kwargs = {k: v for k, v in kwargs.items() if k in METADATA_FIELDS}
 
         ses = self.sessionmaker()
         q = ses.query(model.SQLDistro)
@@ -206,6 +250,7 @@ class PyPi(object):
         distro.name = name
         distro.last_updated = datetime.datetime.now()
         ses.commit()
+        ses.close()
 
     def update_updated(self, distro_id, last_updated=None):
         ses = self.sessionmaker()
@@ -215,10 +260,13 @@ class PyPi(object):
             last_updated = datetime.datetime.now()
         distro.last_updated = last_updated
         ses.commit()
+        ses.close()
 
     def upload_files(self, name, content, **kwargs):
         distro_id = utils.make_distro_id(name)
-        distro = self.get_distro(distro_id)
+        if kwargs or self.get_distro(distro_id) is None:
+            # twine sends the release's metadata with the file
+            self.update_metadata(name, **kwargs)
         if not self.has_role(distro_id, model.OWNER_ROLE, MANAGER_ROLE):
             raise SecurityError('"%s" is not the owner of "%s" distro' %
                                 (self.get_active_user(), distro_id))
@@ -231,7 +279,9 @@ class PyPi(object):
             content = [content]
 
         for content_item in content:
-            target = os.path.join(targetdir, content_item.filename)
+            # basename: the upload's filename is client-supplied
+            target = os.path.join(targetdir,
+                                  os.path.basename(content_item.filename))
             content_item.save(target)
             self.logger.debug('Added file "%s" to "%s"' %
                               (content_item.filename, distro_id))
@@ -250,18 +300,21 @@ class PyPi(object):
         index = indexes[indexname]
         res = []
         for reqstr in index:
-            req = pkg_resources.Requirement.parse(reqstr)
-            targetdistro = self.get_distro(distro_name=req.project_name)
+            req = Requirement(reqstr)
+            version = next(iter(req.specifier)).version
+            # index entries are written as "<distro name>==<version>"
+            targetdistro = self.get_distro(distro_name=req.name)
+            if targetdistro is None:
+                continue
             targetdir = os.path.join(self.basefiledir,
                                      targetdistro.distro_id[0],
                                      targetdistro.distro_id)
             if not os.path.exists(targetdir):
                 continue
             for fname in os.listdir(targetdir):
-                for d in package_index.distros_for_filename(
-                    os.path.join(targetdir, fname)):
-                    if d.version == req.specs[0][1]:
-                        res.append((targetdistro, d, fname))
+                for v in file_versions(fname):
+                    if v == version:
+                        res.append((targetdistro, v, fname))
         return res
 
     def search(self, s, order_by='distro_id'):
@@ -275,13 +328,14 @@ class PyPi(object):
         if order_by is not None:
             vals = []
             for x in order_by.split(','):
-                vals.append('distros_'+x.strip())
-            query = query.order_by(','.join(vals))
+                vals.append('distros.'+x.strip())
+            query = query.order_by(sa.text(','.join(vals)))
 
         distros = [x for x in query
                    if self.has_role(x.distro_id,
                                     READER_ROLE, MANAGER_ROLE,
                                     model.OWNER_ROLE)]
+        ses.close()
         return distros
 
     def get_distros(self, order_by=None):
@@ -290,13 +344,14 @@ class PyPi(object):
         if order_by is not None:
             vals = []
             for x in order_by.split(','):
-                vals.append('distros_'+x.strip())
-            query = query.order_by(','.join(vals))
+                vals.append('distros.'+x.strip())
+            query = query.order_by(sa.text(','.join(vals)))
 
         distros = [x for x in query
                    if self.has_role(x.distro_id,
                                     READER_ROLE, MANAGER_ROLE,
                                     model.OWNER_ROLE)]
+        ses.close()
         return distros
 
     def get_distro(self, distro_id=None, distro_name=None):
@@ -307,14 +362,16 @@ class PyPi(object):
             if not self.has_role(distro_id,
                                  READER_ROLE, MANAGER_ROLE, model.OWNER_ROLE):
                 raise SecurityError('Permission denied')
-        except ValueError, err:
+        except ValueError as err:
             return None
 
         ses = self.sessionmaker()
         q = ses.query(model.SQLDistro)
         if distro_name:
             distro_id = utils.make_distro_id(distro_name)
-        return q.filter_by(distro_id=distro_id).first()
+        distro = q.filter_by(distro_id=distro_id).first()
+        ses.close()
+        return distro
 
     def get_files(self, distro_id):
         if not self.has_role(distro_id,
@@ -328,11 +385,11 @@ class PyPi(object):
         res = []
         if os.path.exists(distrodir):
             for fname in os.listdir(distrodir):
-                res.append(os.path.join(distrodir, fname))
+                path = os.path.join(distrodir, fname)
+                if os.path.isfile(path):
+                    res.append(path)
         # sort so that latest versions come first
-        res.sort(lambda x, y: cmp(version_info(x),
-                                  version_info(y)),
-                 reverse=True)
+        res.sort(key=version_info, reverse=True)
         return res
 
     def get_file(self, distro_id, fname):

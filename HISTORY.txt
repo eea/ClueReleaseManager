@@ -3,6 +3,40 @@
 Changelog
 =========
 
+1.0.0 - unreleased
+------------------
+
+  * Python 3 (>= 3.13); Werkzeug 3.1, SQLAlchemy 2.1, Jinja2 3.1, docutils
+    0.15.2 (newer versions render descriptions differently); repoze.who
+    and the setuptools runtime dependency dropped. No database migration:
+    the schema is unchanged.
+
+  * Served exactly as 0.3.3: the stdlib wsgiref server with werkzeug 0.4's
+    request log lines, error and redirect pages, static file headers.
+    Pages, downloads, file order, headers and data written are the same,
+    except for the fixes below. See tests/golden/capture.sh.
+
+  * Fixes:
+
+    - uploads (twine) create the distro if needed and update its metadata;
+      only metadata columns are taken from the client (not owner etc.)
+    - /simple/<name>/ is served (PEP 503 names), so pip can use .../simple/
+      as its index URL
+    - distro pages without keywords or description no longer fail
+    - directories inside a distro folder are no longer listed as files
+    - custom indexes (/d/<id>/i/<index>, setupindex) work; an unknown
+      index is a 404
+    - a non-numeric page_num shows page 1 (it dropped the connection)
+    - /<name>/ sends browsers to the distro page by their preferred type
+    - --backup-pypi uses PyPI's JSON API (the XML-RPC search is gone)
+    - updateuser gives the roles to the user, not to a same-named group
+    - DB sessions are closed when done
+
+  * Uploaded files are stored under their base name, so a client-supplied
+    name like ../../x can no longer write outside the distro directory.
+
+  * New --processes option to fork N worker processes (default 1).
+
 0.3.3 - Sept 18, 2009
 ---------------------
 
