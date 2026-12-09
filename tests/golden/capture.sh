@@ -99,6 +99,8 @@ post() { echo "=== POST $*"; (cd "$WORK" && curl -s -w ' [%{http_code}]\n' "$@" 
   adm nope
   get /d/golden_test/
   get /d/golden_test/i/gi
-} | sed "s/$(date +%Y-%m-%d)/<TODAY>/g" > "$OUT/writes.txt"
+} | sed "s/$(date +%Y-%m-%d)/<TODAY>/g" |
+  # these log a python set: order varies per process on py3 (rows are in the dump)
+  grep -v -E '^INFO:clue.relmgr:(original|new): ' > "$OUT/writes.txt"
 stop
 dump w > "$OUT/after-writes.txt"
